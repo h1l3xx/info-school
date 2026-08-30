@@ -1,0 +1,131 @@
+# Информационная платформа обучения
+
+Веб-система для организации образовательного процесса (см. `plan.md`).
+Стек: **Kotlin + Ktor 3 (Netty)** backend, **React + Vite + TypeScript** frontend,
+PostgreSQL, Redis, MinIO (S3), Nginx.
+
+## Архитектура
+
+```
+Браузер ──HTTPS──> Nginx ──┬──> React SPA (статика)
+                           ├──> Ktor Backend ──> PostgreSQL (данные)
+                           │        │       └──> Redis (кэш, сессии, rate limit)
+                           │        └── выдаёт presigned-ссылки ──┐
+                           └──> MinIO (S3) <── файлы отдаются напрямую, минуя backend
+```
+
+## Домашние задания
+
+ДЗ — это тест из вопросов трёх типов:
+
+- **Выбор варианта** (`SINGLE_CHOICE`) — проверяется автоматически;
+- **Короткий ответ** (`TEXT_AUTO`) — сравнивается с эталоном автоматически
+  (без учёта регистра и лишних пробелов);
+- **Открытый вопрос** (`TEXT_OPEN`) — свободное поле, проверяется куратором.
+
+При отправке решения закрытые вопросы проверяются сразу, ученик видит баллы
+автопроверки. Куратор видит ответы, результаты автопроверки и эталоны,
+проверяет открытые вопросы и выставляет **итоговую оценку** с комментарием.
+
+- **Авторизация**: JWT (access 30 мин) + refresh-токены с ротацией, хранятся в Redis.
+- **RBAC**: роли `ADMIN`, `CURATOR`, `STUDENT`, `PARENT`; проверка на уровне маршрутов.
+- **Пароли**: bcrypt (cost 12).
+- **Файлы**: лекции и решения хранятся в MinIO; backend проверяет права и выдаёт
+  временную presigned-ссылку, файл отдаёт Nginx + MinIO (backend не участвует в передаче).
+- **Rate limiting**: fixed-window в Redis — 10 попыток входа/мин, 300 запросов/мин по IP.
+- **Кэш**: список курсов кэшируется в Redis на 5 минут.
+
+## Запуск
+
+### Docker (рекомендуется)
+
+```bash
+docker compose up -d --build
+```
+
+Поднимает backend, PostgreSQL 17, Redis 7, MinIO и Nginx с собранным фронтендом (порт 80).
+Секреты задаются переменными окружения или файлом `.env`:
+
+```
+DB_PASSWORD=...
+JWT_SECRET=...            # длинная случайная строка!
+MINIO_USER=...
+MINIO_PASSWORD=...
+ADMIN_EMAIL=admin@example.com
+ADMIN_PASSWORD=...
+S3_PUBLIC_ENDPOINT=https://example.com/s3
+```
+
+При первом старте автоматически создаются таблицы, S3-бакеты и учётная запись администратора.
+
+### Локально (разработка)
+
+Нужны запущенные PostgreSQL, Redis и MinIO (можно из compose: `docker compose up -d postgres redis minio`), затем:
+
+```bash
+./gradlew run                # backend на :8080
+cd frontend && npm install && npm run dev   # frontend на :5173 (проксирует /api на :8080)
+```
+
+## Основные эндпоинты
+
+| Метод | Путь | Роль | Описание |
+|---|---|---|---|
+| POST | `/api/auth/login` | — | Вход, выдача JWT + refresh |
+| POST | `/api/auth/refresh` | — | Обновление токенов (с ротацией) |
+| POST | `/api/auth/logout` | — | Отзыв refresh-токена |
+| GET | `/api/auth/me` | любая | Текущий пользователь |
+| GET/POST/PUT/DELETE | `/api/admin/users` | ADMIN | Управление пользователями |
+| POST/DELETE | `/api/admin/parent-links` | ADMIN | Связь родитель—ученик |
+| POST/PUT/DELETE | `/api/admin/courses` | ADMIN | Управление курсами |
+| POST | `/api/admin/courses/{id}/lectures` | ADMIN | Загрузка лекции (multipart) |
+| POST | `/api/admin/courses/{id}/enrollments` | ADMIN | Запись ученика на курс |
+| POST | `/api/admin/homeworks` | ADMIN | Создание ДЗ с вопросами теста |
+| GET | `/api/admin/homeworks/{id}/questions` | ADMIN | Вопросы с эталонами |
+| POST | `/api/admin/homeworks/assign` | ADMIN | Назначение ДЗ ученику + куратору |
+| GET | `/api/admin/stats`, `/api/admin/stats/students/{id}` | ADMIN | Статистика |
+| GET | `/api/courses`, `/api/courses/{id}`, `/api/courses/{id}/homeworks` | любая | Каталог курсов |
+| GET | `/api/curator/assignments` | CURATOR | Назначенные на проверку ДЗ |
+| GET | `/api/curator/assignments/{id}/submissions` | CURATOR | Решения по назначению |
+| GET | `/api/curator/submissions/{id}` | CURATOR | Ответы + автопроверка + эталоны |
+| GET | `/api/curator/submissions/{id}/file` | CURATOR | Ссылка на файл решения |
+| POST | `/api/curator/submissions/{id}/review` | CURATOR | Итоговая оценка/статус/комментарий |
+| GET | `/api/student/courses` | STUDENT | Мои курсы |
+| GET | `/api/student/courses/{id}/lectures` | STUDENT | Лекции курса |
+| GET | `/api/student/lectures/{id}/file` | STUDENT | Presigned-ссылка на лекцию |
+| GET | `/api/student/assignments` | STUDENT | Мои ДЗ |
+| GET | `/api/student/assignments/{id}/homework` | STUDENT | Вопросы теста (без эталонов) |
+| POST | `/api/student/assignments/{id}/submissions` | STUDENT | Отправка ответов (JSON, автопроверка) |
+| GET | `/api/student/submissions/{id}` | STUDENT | Детали своего решения |
+| GET | `/api/student/stats` | STUDENT | Моя успеваемость |
+| GET | `/api/parent/children` | PARENT | Мои дети |
+| GET | `/api/parent/children/{id}/stats` | PARENT | Успеваемость ребёнка |
+| GET | `/api/parent/children/{id}/assignments` | PARENT | ДЗ ребёнка |
+| GET | `/health` | — | Проверка живости |
+
+## Структура проекта
+
+```
+src/main/kotlin/ru/infoschool/   # backend
+├── Application.kt          # точка входа, плагины, маршрутизация
+├── config/AppConfig.kt     # типизированная конфигурация
+├── db/                     # таблицы Exposed, HikariCP
+├── models/Dtos.kt          # DTO запросов/ответов
+├── redis/RedisService.kt   # сессии, кэш, rate limiting
+├── routes/                 # маршруты по ролям
+├── security/               # JWT, bcrypt, RBAC
+├── services/               # бизнес-логика (автопроверка — HomeworkService)
+└── storage/                # MinIO, валидация файлов
+
+frontend/src/                    # frontend (React + Vite + TS)
+├── api.ts                  # клиент API: JWT, авто-refresh токенов
+├── auth.tsx                # контекст авторизации
+├── App.tsx                 # роутинг и навигация по ролям
+└── pages/
+    ├── admin/               # пользователи, курсы, конструктор тестов, статистика
+    ├── student/             # курсы, лекции, прохождение тестов, успеваемость
+    ├── curator/             # проверка решений, итоговые оценки
+    └── parent/              # успеваемость ребёнка
+```
+
+Рекомендуемая конфигурация сервера — в `SERVER.md`.

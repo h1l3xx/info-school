@@ -1,0 +1,242 @@
+import { useEffect, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { api } from "../../api";
+import { StudentDetail, User, StudentStats } from "../../types";
+import { Empty, ErrorAlert, StatusBadge, SuccessAlert } from "../../components/ui";
+import SearchSelect from "../../components/SearchSelect";
+
+function StatsGrid({ stats }: { stats: StudentStats }) {
+  const items: [string, string | number][] = [
+    ["Курсов", stats.enrolledCourses],
+    ["Назначено заданий", stats.assignedHomeworks],
+    ["Сдано", stats.submittedHomeworks],
+    ["Проверено", stats.gradedHomeworks],
+    ["Средняя оценка", stats.averageGrade != null ? stats.averageGrade.toFixed(1) : "—"],
+  ];
+  return (
+    <div className="stats-grid">
+      {items.map(([label, value]) => (
+        <div className="stat" key={label}>
+          <div className="value">{value}</div>
+          <div className="label">{label}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export default function AdminStudentDetail() {
+  const { id } = useParams();
+  const [detail, setDetail] = useState<StudentDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  const [allUsers, setAllUsers] = useState<User[]>([]);
+  const [newCuratorId, setNewCuratorId] = useState("");
+  const [targetScore, setTargetScore] = useState("");
+
+  async function load() {
+    try {
+      const [detailData, usersData] = await Promise.all([
+        api<StudentDetail>(`/api/admin/students/${id}/detail`),
+        api<User[]>("/api/admin/users"),
+      ]);
+      setDetail(detailData);
+      setAllUsers(usersData);
+      setTargetScore(detailData.student.targetScore?.toString() || "");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Ошибка");
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, [id]);
+
+  async function assignCurator() {
+    if (!newCuratorId) return;
+    setError(null);
+    setSuccess(null);
+    try {
+      await api("/api/admin/assign-curator", {
+        method: "POST",
+        body: { curatorId: Number(newCuratorId), studentId: Number(id) },
+      });
+      setSuccess("Куратор назначен");
+      setNewCuratorId("");
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Ошибка");
+    }
+  }
+
+  async function removeCurator(curatorId: number) {
+    if (!confirm("Открепить куратора от этого ученика?")) return;
+    setError(null);
+    setSuccess(null);
+    try {
+      await api("/api/admin/curator-assignments", {
+        method: "DELETE",
+        body: { curatorId, studentId: Number(id) },
+      });
+      setSuccess("Куратор откреплён");
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Ошибка");
+    }
+  }
+
+  async function updateTargetScore() {
+    setError(null);
+    setSuccess(null);
+    try {
+      await api(`/api/admin/users/${id}`, {
+        method: "PUT",
+        body: { targetScore: targetScore ? Number(targetScore) : null },
+      });
+      setSuccess("Целевой балл обновлён");
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Ошибка");
+    }
+  }
+
+  if (error) return <><h1>Карточка ученика</h1><ErrorAlert message={error} /></>;
+  if (!detail) return <div className="muted">Загрузка…</div>;
+
+  const curators = allUsers.filter((u) => u.role === "CURATOR");
+
+  return (
+    <>
+      <div className="muted"><Link to="/admin/users">← К пользователям</Link></div>
+      <h1>{detail.student.fullName}</h1>
+
+      <ErrorAlert message={error} />
+      <SuccessAlert message={success} />
+
+      <div className="card">
+        <div><strong>Email:</strong> {detail.student.email}</div>
+        <div><strong>Роль:</strong> Ученик</div>
+        <div><strong>ID:</strong> {detail.student.id}</div>
+      </div>
+
+      <h2>Целевой балл</h2>
+      <div className="card">
+        <label>Целевой балл для студента (0-100)</label>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <input
+            type="number"
+            min="0"
+            max="100"
+            value={targetScore}
+            onChange={(e) => setTargetScore(e.target.value)}
+            placeholder="Целевой балл"
+            style={{ flex: 1 }}
+          />
+          <button onClick={updateTargetScore} style={{ minWidth: "120px" }}>Сохранить</button>
+        </div>
+        <p className="muted" style={{ marginTop: 8, fontSize: "14px" }}>
+          Целевой балл отображается на графиках статистики студента
+        </p>
+      </div>
+
+      <h2>Кураторы</h2>
+      <div className="card">
+        {detail.curators.length === 0 ? (
+          <Empty text="Куратор не назначен" />
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 16 }}>
+            {detail.curators.map((c) => (
+              <div key={c.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                <div>
+                  <strong>{c.fullName}</strong> · {c.email}
+                </div>
+                <button className="secondary small" onClick={() => removeCurator(c.id)}>
+                  Открепить
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        <div style={{ borderTop: detail.curators.length > 0 ? "1px solid var(--border)" : "none", paddingTop: detail.curators.length > 0 ? 16 : 0 }}>
+          <label>Назначить куратора</label>
+          <div style={{ display: "flex", gap: 8 }}>
+            <SearchSelect
+              options={curators.map((c) => ({ value: String(c.id), label: `${c.fullName} (${c.email})` }))}
+              value={newCuratorId}
+              onChange={setNewCuratorId}
+              placeholder="Выберите куратора..."
+            />
+            <button onClick={assignCurator}>Назначить</button>
+          </div>
+        </div>
+      </div>
+
+      <h2>Родители</h2>
+      <div className="card">
+        {detail.parents.length === 0 ? (
+          <Empty text="Родители не привязаны" />
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {detail.parents.map((p) => (
+              <div key={p.id}>
+                <strong>{p.fullName}</strong> · {p.email}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <h2>Статистика</h2>
+      <StatsGrid stats={detail.stats} />
+
+      <h2>Курсы</h2>
+      <div className="card" style={{ padding: 0 }}>
+        {detail.courses.length === 0 ? (
+          <Empty text="Не записан ни на один курс" />
+        ) : (
+          <div className="table-wrapper">
+            <table>
+              <thead>
+                <tr><th>Название</th><th>Описание</th></tr>
+              </thead>
+              <tbody>
+                {detail.courses.map((c) => (
+                  <tr key={c.id}>
+                    <td>
+                      <Link to={`/admin/courses/${c.id}`}>{c.title}</Link>
+                    </td>
+                    <td className="muted">{c.description || "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <h2>Последние назначения</h2>
+      <div className="card" style={{ padding: 0 }}>
+        {detail.recentAssignments.length === 0 ? (
+          <Empty text="Нет назначенных заданий" />
+        ) : (
+          <div className="table-wrapper">
+            <table>
+              <thead>
+                <tr><th>Задание</th><th>Статус</th><th>Оценка</th></tr>
+              </thead>
+              <tbody>
+                {detail.recentAssignments.map((a) => (
+                  <tr key={a.id}>
+                    <td>{a.homeworkTitle}</td>
+                    <td><StatusBadge status={a.status} /></td>
+                    <td>{a.grade ?? "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}

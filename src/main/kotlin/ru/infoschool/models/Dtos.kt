@@ -1,0 +1,358 @@
+package ru.infoschool.models
+
+import kotlinx.serialization.Serializable
+
+// ---------- Auth ----------
+
+@Serializable
+data class LoginRequest(val email: String, val password: String)
+
+@Serializable
+data class TokenResponse(val accessToken: String, val refreshToken: String)
+
+@Serializable
+data class RefreshRequest(val refreshToken: String)
+
+// ---------- Users ----------
+
+@Serializable
+data class CreateUserRequest(
+    val email: String,
+    val password: String,
+    val fullName: String,
+    val role: String,
+    val curatorId: Long? = null, // Для студентов: автоматическое назначение куратора
+    val targetScore: Int? = null, // Целевой балл для студентов
+)
+
+@Serializable
+data class UpdateUserRequest(
+    val fullName: String? = null,
+    val password: String? = null,
+    val active: Boolean? = null,
+    val targetScore: Int? = null,
+)
+
+@Serializable
+data class UserDto(
+    val id: Long,
+    val email: String,
+    val fullName: String,
+    val role: String,
+    val active: Boolean,
+    val targetScore: Int? = null,
+)
+
+@Serializable
+data class LinkParentRequest(val parentId: Long, val studentId: Long)
+
+@Serializable
+data class AssignCuratorRequest(val curatorId: Long, val studentId: Long)
+
+@Serializable
+data class ChangePasswordRequest(
+    val currentPassword: String,
+    val newPassword: String,
+)
+
+// ---------- Courses / lectures ----------
+
+@Serializable
+data class CourseRequest(val title: String, val description: String)
+
+@Serializable
+data class CourseDto(val id: Long, val title: String, val description: String)
+
+@Serializable
+data class EnrollRequest(val studentId: Long)
+
+@Serializable
+data class LectureDto(
+    val id: Long,
+    val courseId: Long,
+    val title: String,
+    val description: String,
+    val contentType: String,
+    val sizeBytes: Long,
+)
+
+@Serializable
+data class FileLinkDto(val url: String, val expiresInSeconds: Long)
+
+// ---------- Homework ----------
+
+@Serializable
+data class QuestionRequest(
+    /** SINGLE_CHOICE | TEXT_AUTO | TEXT_OPEN */
+    val type: String,
+    val text: String,
+    val options: List<String> = emptyList(),
+    /** Для SINGLE_CHOICE — индекс правильного варианта, для TEXT_AUTO — эталонная строка. */
+    val correctAnswer: String = "",
+    val points: Int = 1,
+)
+
+@Serializable
+data class HomeworkRequest(
+    val courseId: Long,
+    val title: String,
+    val description: String,
+    val dueDate: String? = null,
+    val topicId: Long? = null,
+    val maxAttempts: Int? = null,
+    val questions: List<QuestionRequest> = emptyList(),
+)
+
+/** Вопрос для ученика — без эталонного ответа. */
+@Serializable
+data class QuestionDto(
+    val id: Long,
+    val type: String,
+    val text: String,
+    val options: List<String>,
+    val points: Int,
+    val fileUrl: String? = null,
+)
+
+/** Вопрос для админа/куратора — с эталонным ответом. */
+@Serializable
+data class QuestionFullDto(
+    val id: Long,
+    val type: String,
+    val text: String,
+    val options: List<String>,
+    val correctAnswer: String,
+    val points: Int,
+    val fileUrl: String? = null,
+)
+
+@Serializable
+data class HomeworkDto(
+    val id: Long,
+    val courseId: Long,
+    val title: String,
+    val description: String,
+    val dueDate: String?,
+    val topicId: Long? = null,
+    val maxAttempts: Int? = null,
+    val questionCount: Int = 0,
+)
+
+@Serializable
+data class HomeworkDetailsDto(
+    val id: Long,
+    val courseId: Long,
+    val title: String,
+    val description: String,
+    val dueDate: String?,
+    val topicId: Long? = null,
+    val maxAttempts: Int? = null,
+    val questions: List<QuestionDto>,
+)
+
+// ---------- Ответы ученика ----------
+
+@Serializable
+data class AnswerRequest(
+    val questionId: Long,
+    /** Для SINGLE_CHOICE — индекс варианта строкой, иначе текст ответа. */
+    val answer: String,
+)
+
+@Serializable
+data class SubmitAnswersRequest(
+    val answers: List<AnswerRequest>,
+    val comment: String = "",
+)
+
+@Serializable
+data class AnswerResultDto(
+    val questionId: Long,
+    val questionText: String,
+    val questionType: String,
+    val answer: String,
+    /** null — открытый вопрос, ждёт проверки куратором. */
+    val isCorrect: Boolean? = null,
+    val score: Int,
+    val maxPoints: Int,
+    /** Эталон показывается только куратору/админу. */
+    val correctAnswer: String? = null,
+    /** Оценка и комментарий куратора для открытых вопросов. */
+    val curatorScore: Int? = null,
+    val curatorComment: String = "",
+)
+
+@Serializable
+data class AssignHomeworkRequest(
+    val homeworkId: Long,
+    val studentId: Long,
+    val curatorId: Long,
+)
+
+@Serializable
+data class BulkAssignHomeworkRequest(
+    val homeworkId: Long,
+    val assignments: List<Assignment>,
+) {
+    @Serializable
+    data class Assignment(
+        val studentId: Long,
+        val curatorId: Long,
+    )
+}
+
+@Serializable
+data class AssignmentDto(
+    val id: Long,
+    val homeworkId: Long,
+    val homeworkTitle: String,
+    val studentId: Long,
+    val studentName: String,
+    val curatorId: Long,
+    val status: String,
+    val grade: Int?,
+    val maxScore: Int?,
+    val dueDate: String?,
+)
+
+@Serializable
+data class SubmissionDto(
+    val id: Long,
+    val assignmentId: Long,
+    val status: String,
+    val autoScore: Int,
+    val autoMaxScore: Int,
+    val grade: Int?,
+    val studentComment: String,
+    val curatorComment: String,
+    val submittedAt: String,
+    val gradedAt: String?,
+    val hasFile: Boolean = false,
+)
+
+@Serializable
+data class SubmissionDetailsDto(
+    val submission: SubmissionDto,
+    val answers: List<AnswerResultDto>,
+)
+
+@Serializable
+data class QuestionReview(
+    val questionId: Long,
+    val curatorScore: Int?,
+    val curatorComment: String = "",
+)
+
+@Serializable
+data class ReviewRequest(
+    val status: String,
+    val grade: Int? = null,
+    val comment: String? = null,
+    /** Оценки по открытым вопросам. */
+    val questionReviews: List<QuestionReview> = emptyList(),
+)
+
+// ---------- Statistics ----------
+
+@Serializable
+data class StudentStatsDto(
+    val studentId: Long,
+    val studentName: String,
+    val enrolledCourses: Long,
+    val assignedHomeworks: Long,
+    val submittedHomeworks: Long,
+    val gradedHomeworks: Long,
+    val averageGrade: Double?,
+)
+
+@Serializable
+data class SystemStatsDto(
+    val totalUsers: Long,
+    val totalStudents: Long,
+    val totalCurators: Long,
+    val totalCourses: Long,
+    val totalLectures: Long,
+    val totalHomeworks: Long,
+    val totalSubmissions: Long,
+    val averageGrade: Double?,
+)
+
+@Serializable
+data class StudentDetailDto(
+    val student: UserDto,
+    val parents: List<UserDto>,
+    val curators: List<UserDto>,
+    val courses: List<CourseDto>,
+    val stats: StudentStatsDto,
+    val recentAssignments: List<AssignmentDto>,
+)
+
+@Serializable
+data class CuratorDetailDto(
+    val curator: UserDto,
+    val students: List<UserDto>,
+    val assignedHomeworks: Long,
+    val pendingSubmissions: Long,
+    val gradedSubmissions: Long,
+    val recentAssignments: List<AssignmentDto>,
+)
+
+@Serializable
+data class ParentChildStats(
+    val student: UserDto,
+    val stats: StudentStatsDto,
+)
+
+@Serializable
+data class ParentDetailDto(
+    val parent: UserDto,
+    val children: List<ParentChildStats>,
+)
+
+@Serializable
+data class TopicDto(
+    val id: Long,
+    val name: String,
+    val description: String,
+    val color: String?,
+)
+
+@Serializable
+data class TopicRequest(
+    val name: String,
+    val description: String = "",
+    val color: String? = null,
+)
+
+@Serializable
+data class HomeworkResultDto(
+    val id: Long,
+    val homeworkTitle: String,
+    val score: Int,
+    val submittedAt: String,
+    val topicId: Long?,
+)
+
+@Serializable
+data class StudentStatisticsDto(
+    val averageTrialScore: Double?,
+    val completionRate: Double,
+    val correctAnswersRate: Double,
+    val weakestTopic: TopicStatsDto?,
+    val strongestTopic: TopicStatsDto?,
+    val topicStats: List<TopicStatsDto>,
+    val trialHistory: List<HomeworkResultDto>,
+    val targetScore: Int?,
+)
+
+@Serializable
+data class TopicStatsDto(
+    val topic: TopicDto,
+    val totalAssignments: Int,
+    val completedAssignments: Int,
+    val averageScore: Double,
+    val correctRate: Double,
+)
+
+@Serializable
+data class ErrorResponse(val error: String)

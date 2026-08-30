@@ -1,0 +1,354 @@
+import { FormEvent, useEffect, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { api, apiUpload } from "../../api";
+import { QuestionType, Topic } from "../../types";
+import { ErrorAlert } from "../../components/ui";
+import SearchSelect from "../../components/SearchSelect";
+
+interface DraftQuestion {
+  type: QuestionType;
+  text: string;
+  options: string[];
+  correctAnswer: string;
+  points: number;
+  file: File | null;
+}
+
+const TYPE_LABELS: Record<QuestionType, string> = {
+  SINGLE_CHOICE: "Выбор варианта (автопроверка)",
+  MULTIPLE_CHOICE: "Множественный выбор (автопроверка)",
+  TEXT_AUTO: "Короткий ответ (автопроверка)",
+  TEXT_OPEN: "Открытый вопрос (проверяет куратор)",
+};
+
+function newQuestion(type: QuestionType): DraftQuestion {
+  return {
+    type,
+    text: "",
+    options: type === "SINGLE_CHOICE" || type === "MULTIPLE_CHOICE" ? ["", ""] : [],
+    correctAnswer: type === "SINGLE_CHOICE" ? "0" : type === "MULTIPLE_CHOICE" ? "" : "",
+    points: 1,
+    file: null,
+  };
+}
+
+export default function AdminHomeworkNew() {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [dueDate, setDueDate] = useState("");
+  const [topicId, setTopicId] = useState("");
+  const [maxAttempts, setMaxAttempts] = useState("");
+  const [topics, setTopics] = useState<Topic[]>([]);
+  const [questions, setQuestions] = useState<DraftQuestion[]>([newQuestion("SINGLE_CHOICE")]);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api<Topic[]>("/api/topics").then(setTopics).catch(console.error);
+  }, []);
+
+  function updateQuestion(index: number, patch: Partial<DraftQuestion>) {
+    setQuestions((qs) => qs.map((q, i) => (i === index ? { ...q, ...patch } : q)));
+  }
+
+  function updateOption(qIndex: number, oIndex: number, value: string) {
+    setQuestions((qs) =>
+      qs.map((q, i) =>
+        i === qIndex ? { ...q, options: q.options.map((o, j) => (j === oIndex ? value : o)) } : q,
+      ),
+    );
+  }
+
+  function addOption(qIndex: number) {
+    setQuestions((qs) => qs.map((q, i) => (i === qIndex ? { ...q, options: [...q.options, ""] } : q)));
+  }
+
+  function removeOption(qIndex: number, oIndex: number) {
+    setQuestions((qs) =>
+      qs.map((q, i) => {
+        if (i !== qIndex) return q;
+        const options = q.options.filter((_, j) => j !== oIndex);
+        
+        if (q.type === "SINGLE_CHOICE") {
+          const correct = Number(q.correctAnswer);
+          return {
+            ...q,
+            options,
+            correctAnswer: String(correct >= options.length ? 0 : correct > oIndex ? correct - 1 : correct === oIndex ? 0 : correct),
+          };
+        } else if (q.type === "MULTIPLE_CHOICE") {
+          // Для множественного выбора нужно обновить все индексы
+          const selectedIndices = q.correctAnswer.split(",").map(s => s.trim()).filter(s => s !== "").map(Number);
+          const newIndices = selectedIndices
+            .filter(idx => idx !== oIndex)
+            .map(idx => idx > oIndex ? idx - 1 : idx)
+            .sort((a, b) => a - b);
+          return {
+            ...q,
+            options,
+            correctAnswer: newIndices.join(","),
+          };
+        } else {
+          return { ...q, options };
+        }
+      }),
+    );
+  }
+
+  function removeQuestion(index: number) {
+    setQuestions((qs) => qs.filter((_, i) => i !== index));
+  }
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if (questions.length === 0) {
+      setError("Добавьте хотя бы один вопрос");
+      return;
+    }
+    // Валидация даты срока сдачи
+    if (dueDate) {
+      const selectedDate = new Date(`${dueDate}T23:59:59`);
+      const now = new Date();
+      if (selectedDate < now) {
+        setError("Срок сдачи не может быть в прошлом");
+        return;
+      }
+    }
+    setBusy(true);
+    try {
+      const formData = new FormData();
+      formData.append(
+        "data",
+        JSON.stringify({
+          courseId: Number(id),
+          title,
+          description,
+          dueDate: dueDate ? `${dueDate}T23:59:59` : null,
+          topicId: topicId ? Number(topicId) : null,
+          maxAttempts: maxAttempts ? Number(maxAttempts) : null,
+          questions: questions.map((q) => ({
+            type: q.type,
+            text: q.text,
+            options: q.options,
+            correctAnswer: q.correctAnswer,
+            points: q.points,
+          })),
+        })
+      );
+      // Добавляем файлы для каждого вопроса
+      questions.forEach((q, index) => {
+        if (q.file) {
+          formData.append(`file_${index}`, q.file);
+        }
+      });
+
+      await apiUpload("/api/admin/homeworks", formData);
+      navigate(`/admin/courses/${id}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Ошибка");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <div className="muted"><Link to={`/admin/courses/${id}`}>← К курсу</Link></div>
+      <h1>Новое домашнее задание</h1>
+      <ErrorAlert message={error} />
+
+      <form onSubmit={submit}>
+        <div className="card">
+          <div className="field">
+            <label>Название</label>
+            <input value={title} onChange={(e) => setTitle(e.target.value)} required />
+          </div>
+          <div className="field">
+            <label>Описание / инструкции</label>
+            <textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
+          </div>
+          <div className="field" style={{ maxWidth: 220 }}>
+            <label>Срок сдачи</label>
+            <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+          </div>
+        </div>
+        
+        <div className="field">
+          <label>Тема / Раздел (опционально)</label>
+          <SearchSelect
+            options={topics.map((t) => ({
+              value: String(t.id),
+              label: t.name,
+              hint: t.description || undefined,
+            }))}
+            value={topicId}
+            onChange={setTopicId}
+            placeholder="Выберите тему для классификации..."
+          />
+        </div>
+
+        <div className="field">
+          <label>Количество попыток (опционально)</label>
+          <input
+            type="number"
+            min="1"
+            value={maxAttempts}
+            onChange={(e) => setMaxAttempts(e.target.value)}
+            placeholder="Неограниченно"
+          />
+          <p className="muted" style={{ marginTop: 4, fontSize: "14px" }}>
+            Оставьте пустым для неограниченного количества попыток
+          </p>
+        </div>
+
+        <h2>Вопросы</h2>
+        {questions.map((q, qi) => (
+          <div className="question" key={qi}>
+            <div className="q-head">
+              <span className="q-text">Вопрос {qi + 1}</span>
+              <button type="button" className="danger small" onClick={() => removeQuestion(qi)}>
+                Удалить
+              </button>
+            </div>
+            <div className="row">
+              <div className="field">
+                <label>Тип</label>
+                <select
+                  value={q.type}
+                  onChange={(e) => {
+                    const type = e.target.value as QuestionType;
+                    updateQuestion(qi, {
+                      type,
+                      options: type === "SINGLE_CHOICE" || type === "MULTIPLE_CHOICE" ? (q.options.length >= 2 ? q.options : ["", ""]) : [],
+                      correctAnswer: type === "SINGLE_CHOICE" ? "0" : "",
+                    });
+                  }}
+                >
+                  {Object.entries(TYPE_LABELS).map(([value, label]) => (
+                    <option key={value} value={value}>{label}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="field" style={{ flex: "0 0 110px", minWidth: 110 }}>
+                <label>Баллы</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={q.points}
+                  onChange={(e) => updateQuestion(qi, { points: Math.max(1, Number(e.target.value)) })}
+                />
+              </div>
+            </div>
+            <div className="field">
+              <label>Текст вопроса</label>
+              <textarea rows={2} value={q.text} onChange={(e) => updateQuestion(qi, { text: e.target.value })} required />
+            </div>
+
+            {q.type === "SINGLE_CHOICE" && (
+              <div className="field">
+                <label>Варианты (отметьте правильный)</label>
+                {q.options.map((opt, oi) => (
+                  <div key={oi} style={{ display: "flex", gap: 8, marginBottom: 7, alignItems: "center" }}>
+                    <input
+                      type="radio"
+                      style={{ width: "auto" }}
+                      name={`correct-${qi}`}
+                      checked={q.correctAnswer === String(oi)}
+                      onChange={() => updateQuestion(qi, { correctAnswer: String(oi) })}
+                    />
+                    <input
+                      value={opt}
+                      onChange={(e) => updateOption(qi, oi, e.target.value)}
+                      placeholder={`Вариант ${oi + 1}`}
+                      required
+                    />
+                    {q.options.length > 2 && (
+                      <button type="button" className="secondary small" onClick={() => removeOption(qi, oi)}>✕</button>
+                    )}
+                  </div>
+                ))}
+                <button type="button" className="secondary small" onClick={() => addOption(qi)}>
+                  + Вариант
+                </button>
+              </div>
+            )}
+
+            {q.type === "MULTIPLE_CHOICE" && (
+              <div className="field">
+                <label>Варианты (отметьте все правильные)</label>
+                {q.options.map((opt, oi) => {
+                  const selectedIndices = q.correctAnswer.split(",").map(s => s.trim()).filter(s => s !== "");
+                  const isChecked = selectedIndices.includes(String(oi));
+                  
+                  return (
+                    <div key={oi} style={{ display: "flex", gap: 8, marginBottom: 7, alignItems: "center" }}>
+                      <input
+                        type="checkbox"
+                        style={{ width: "auto" }}
+                        checked={isChecked}
+                        onChange={(e) => {
+                          let indices = selectedIndices.filter(idx => idx !== String(oi));
+                          if (e.target.checked) {
+                            indices.push(String(oi));
+                          }
+                          indices.sort((a, b) => Number(a) - Number(b));
+                          updateQuestion(qi, { correctAnswer: indices.join(",") });
+                        }}
+                      />
+                      <input
+                        value={opt}
+                        onChange={(e) => updateOption(qi, oi, e.target.value)}
+                        placeholder={`Вариант ${oi + 1}`}
+                        required
+                      />
+                      {q.options.length > 2 && (
+                        <button type="button" className="secondary small" onClick={() => removeOption(qi, oi)}>✕</button>
+                      )}
+                    </div>
+                  );
+                })}
+                <button type="button" className="secondary small" onClick={() => addOption(qi)}>
+                  + Вариант
+                </button>
+              </div>
+            )}
+
+            {q.type === "TEXT_AUTO" && (
+              <div className="field">
+                <label>Эталонный ответ (сравнение без учёта регистра и лишних пробелов)</label>
+                <input
+                  value={q.correctAnswer}
+                  onChange={(e) => updateQuestion(qi, { correctAnswer: e.target.value })}
+                  required
+                />
+              </div>
+            )}
+
+            {q.type === "TEXT_OPEN" && (
+              <div className="muted">Ответ ученика проверит куратор и учтёт его в итоговой оценке.</div>
+            )}
+            
+            <div className="field">
+              <label>Прикрепить файл к вопросу (необязательно)</label>
+              <input 
+                type="file" 
+                onChange={(e) => updateQuestion(qi, { file: e.target.files?.[0] || null })} 
+              />
+              {q.file && <div className="muted" style={{ marginTop: 4 }}>Выбран файл: {q.file.name}</div>}
+            </div>
+          </div>
+        ))}
+
+        <div style={{ display: "flex", gap: 10, marginBottom: 24 }}>
+          <button type="button" className="secondary" onClick={() => setQuestions((qs) => [...qs, newQuestion("SINGLE_CHOICE")])}>
+            + Добавить вопрос
+          </button>
+          <button type="submit" disabled={busy} style={{ minWidth: "175px" }}>{busy ? "Сохранение…" : "Сохранить задание"}</button>
+        </div>
+      </form>
+    </>
+  );
+}

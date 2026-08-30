@@ -1,0 +1,206 @@
+export type Role = "ADMIN" | "CURATOR" | "STUDENT" | "PARENT";
+
+export interface User {
+  id: number;
+  email: string;
+  fullName: string;
+  role: Role;
+  active: boolean;
+  targetScore?: number | null;
+}
+
+export interface Course {
+  id: number;
+  title: string;
+  description: string;
+}
+
+export interface Lecture {
+  id: number;
+  courseId: number;
+  title: string;
+  description: string;
+  contentType: string;
+  sizeBytes: number;
+}
+
+export interface FileLink {
+  url: string;
+  expiresInSeconds: number;
+}
+
+export type QuestionType = "SINGLE_CHOICE" | "MULTIPLE_CHOICE" | "TEXT_AUTO" | "TEXT_OPEN";
+
+export interface Question {
+  id: number;
+  type: QuestionType;
+  text: string;
+  options: string[];
+  points: number;
+  fileUrl?: string | null;
+}
+
+export interface Homework {
+  id: number;
+  courseId: number;
+  title: string;
+  description: string;
+  dueDate: string | null;
+  topicId?: number | null;
+  maxAttempts?: number | null;
+  questionCount: number;
+}
+
+export interface HomeworkDetails {
+  id: number;
+  courseId: number;
+  title: string;
+  description: string;
+  dueDate: string | null;
+  topicId?: number | null;
+  maxAttempts?: number | null;
+  questions: Question[];
+}
+
+export interface Assignment {
+  id: number;
+  homeworkId: number;
+  homeworkTitle: string;
+  studentId: number;
+  studentName: string;
+  curatorId: number;
+  status: string;
+  grade: number | null;
+  maxScore: number | null;
+  dueDate: string | null;
+}
+
+export interface Submission {
+  id: number;
+  assignmentId: number;
+  status: string;
+  autoScore: number;
+  autoMaxScore: number;
+  grade: number | null;
+  studentComment: string;
+  curatorComment: string;
+  submittedAt: string;
+  gradedAt: string | null;
+  hasFile: boolean;
+}
+
+export interface AnswerResult {
+  questionId: number;
+  questionText: string;
+  questionType: QuestionType;
+  answer: string;
+  isCorrect: boolean | null;
+  score: number;
+  maxPoints: number;
+  correctAnswer: string | null;
+  curatorScore: number | null;
+  curatorComment: string;
+}
+
+export interface SubmissionDetails {
+  submission: Submission;
+  answers: AnswerResult[];
+}
+
+export interface StudentStats {
+  studentId: number;
+  studentName: string;
+  enrolledCourses: number;
+  assignedHomeworks: number;
+  submittedHomeworks: number;
+  gradedHomeworks: number;
+  averageGrade: number | null;
+}
+
+export interface StudentDetail {
+  student: User;
+  parents: User[];
+  curators: User[];
+  courses: Course[];
+  stats: StudentStats;
+  recentAssignments: Assignment[];
+}
+
+export interface CuratorDetail {
+  curator: User;
+  students: User[];
+  assignedHomeworks: number;
+  pendingSubmissions: number;
+  gradedSubmissions: number;
+  recentAssignments: Assignment[];
+}
+
+export interface ParentChildStats {
+  student: User;
+  stats: StudentStats;
+}
+
+export interface ParentDetail {
+  parent: User;
+  children: ParentChildStats[];
+}
+
+export interface SystemStats {
+  totalUsers: number;
+  totalStudents: number;
+  totalCurators: number;
+  totalCourses: number;
+  totalLectures: number;
+  totalHomeworks: number;
+  totalSubmissions: number;
+  averageGrade: number | null;
+}
+
+export const STATUS_LABELS: Record<string, string> = {
+  NOT_SUBMITTED: "Не сдано",
+  SUBMITTED: "Сдано",
+  IN_REVIEW: "На проверке",
+  GRADED: "Оценено",
+  RETURNED: "Возвращено",
+};
+
+export const ROLE_LABELS: Record<Role, string> = {
+  ADMIN: "Администратор",
+  CURATOR: "Куратор",
+  STUDENT: "Ученик",
+  PARENT: "Родитель",
+};
+
+export interface Topic {
+  id: number;
+  name: string;
+  description: string;
+  color: string | null;
+}
+
+export interface HomeworkResult {
+  id: number;
+  homeworkTitle: string;
+  score: number;
+  submittedAt: string;
+  topicId?: number | null;
+}
+
+export interface TopicStats {
+  topic: Topic;
+  totalAssignments: number;
+  completedAssignments: number;
+  averageScore: number;
+  correctRate: number;
+}
+
+export interface StudentStatistics {
+  averageTrialScore: number | null;
+  completionRate: number;
+  correctAnswersRate: number;
+  weakestTopic: TopicStats | null;
+  strongestTopic: TopicStats | null;
+  topicStats: TopicStats[];
+  trialHistory: HomeworkResult[];
+  targetScore: number | null;
+}

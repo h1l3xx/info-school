@@ -1,0 +1,8 @@
+.gradle/
+build/
+node_modules/
+frontend/dist/
+.idea/
+*.iml
+.env
+.DS_Store

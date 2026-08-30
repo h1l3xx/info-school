@@ -1,0 +1,163 @@
+package ru.infoschool.db
+
+import org.jetbrains.exposed.dao.id.LongIdTable
+import org.jetbrains.exposed.sql.javatime.datetime
+
+enum class Role { ADMIN, CURATOR, STUDENT, PARENT }
+
+enum class SubmissionStatus { SUBMITTED, IN_REVIEW, GRADED, RETURNED }
+
+/**
+ * Типы вопросов ДЗ:
+ * SINGLE_CHOICE — выбор одного варианта, проверяется автоматически;
+ * MULTIPLE_CHOICE — выбор нескольких вариантов, проверяется автоматически;
+ * TEXT_AUTO — короткий ответ, сравнивается с эталоном автоматически;
+ * TEXT_OPEN — развёрнутый ответ, проверяется куратором.
+ */
+enum class QuestionType { SINGLE_CHOICE, MULTIPLE_CHOICE, TEXT_AUTO, TEXT_OPEN }
+
+object Users : LongIdTable("users") {
+    val email = varchar("email", 255).uniqueIndex()
+    val passwordHash = varchar("password_hash", 100)
+    val fullName = varchar("full_name", 255)
+    val role = enumerationByName("role", 16, Role::class)
+    val active = bool("active").default(true)
+    val targetScore = integer("target_score").nullable()
+    val createdAt = datetime("created_at")
+}
+
+/** Связь родитель — ученик. */
+object ParentStudents : LongIdTable("parent_students") {
+    val parentId = reference("parent_id", Users)
+    val studentId = reference("student_id", Users)
+
+    init {
+        uniqueIndex(parentId, studentId)
+    }
+}
+
+/** Связь куратор — ученик. */
+object CuratorStudents : LongIdTable("curator_students") {
+    val curatorId = reference("curator_id", Users)
+    val studentId = reference("student_id", Users)
+
+    init {
+        uniqueIndex(curatorId, studentId)
+    }
+}
+
+object Courses : LongIdTable("courses") {
+    val title = varchar("title", 255)
+    val description = text("description")
+    val createdBy = reference("created_by", Users)
+    val createdAt = datetime("created_at")
+}
+
+object CourseEnrollments : LongIdTable("course_enrollments") {
+    val courseId = reference("course_id", Courses)
+    val studentId = reference("student_id", Users)
+
+    init {
+        uniqueIndex(courseId, studentId)
+    }
+}
+
+object Lectures : LongIdTable("lectures") {
+    val courseId = reference("course_id", Courses)
+    val title = varchar("title", 255)
+    val description = text("description").default("")
+    val fileKey = varchar("file_key", 512)
+    val contentType = varchar("content_type", 128)
+    val sizeBytes = long("size_bytes")
+    val createdAt = datetime("created_at")
+}
+
+/** Темы/разделы для домашних заданий. */
+object Topics : LongIdTable("topics") {
+    val name = varchar("name", 255).uniqueIndex()
+    val description = text("description").default("")
+    val color = varchar("color", 7).nullable()
+    val createdAt = datetime("created_at")
+}
+
+object Homeworks : LongIdTable("homeworks") {
+    val courseId = reference("course_id", Courses)
+    val title = varchar("title", 255)
+    val description = text("description")
+    val dueDate = datetime("due_date").nullable()
+    val topicId = reference("topic_id", Topics).nullable()
+    val maxAttempts = integer("max_attempts").nullable()
+    val createdBy = reference("created_by", Users)
+    val createdAt = datetime("created_at")
+}
+
+object HomeworkQuestions : LongIdTable("homework_questions") {
+    val homeworkId = reference("homework_id", Homeworks)
+    val position = integer("position")
+    val type = enumerationByName("type", 16, QuestionType::class)
+    val text = text("text")
+
+    /** JSON-массив вариантов для SINGLE_CHOICE, иначе пусто. */
+    val options = text("options").default("[]")
+
+    /** Эталонный ответ: индекс варианта (SINGLE_CHOICE) или строка (TEXT_AUTO); для TEXT_OPEN пусто. */
+    val correctAnswer = text("correct_answer").default("")
+    val points = integer("points").default(1)
+    
+    /** Прикрепленный файл к вопросу. */
+    val fileKey = varchar("file_key", 512).nullable()
+    val contentType = varchar("content_type", 128).nullable()
+    val sizeBytes = long("size_bytes").nullable()
+}
+
+/** Назначение ДЗ ученику с закреплённым куратором для проверки. */
+object HomeworkAssignments : LongIdTable("homework_assignments") {
+    val homeworkId = reference("homework_id", Homeworks)
+    val studentId = reference("student_id", Users)
+    val curatorId = reference("curator_id", Users)
+    val assignedAt = datetime("assigned_at")
+
+    init {
+        uniqueIndex(homeworkId, studentId)
+    }
+}
+
+object Submissions : LongIdTable("submissions") {
+    val assignmentId = reference("assignment_id", HomeworkAssignments)
+
+    /** Приложенный файл — опционален, основное содержимое решения — ответы на вопросы. */
+    val fileKey = varchar("file_key", 512).nullable()
+    val contentType = varchar("content_type", 128).nullable()
+    val sizeBytes = long("size_bytes").nullable()
+    val studentComment = text("student_comment").default("")
+    val status = enumerationByName("status", 16, SubmissionStatus::class).default(SubmissionStatus.SUBMITTED)
+
+    /** Баллы автопроверки, посчитанные при отправке. */
+    val autoScore = integer("auto_score").default(0)
+    val autoMaxScore = integer("auto_max_score").default(0)
+
+    /** Итоговая оценка, выставляется куратором. */
+    val grade = integer("grade").nullable()
+    val curatorComment = text("curator_comment").default("")
+    val submittedAt = datetime("submitted_at")
+    val gradedAt = datetime("graded_at").nullable()
+}
+
+object SubmissionAnswers : LongIdTable("submission_answers") {
+    val submissionId = reference("submission_id", Submissions)
+    val questionId = reference("question_id", HomeworkQuestions)
+    val answer = text("answer")
+
+    /** null — открытый вопрос (оценивает куратор), иначе результат автопроверки. */
+    val isCorrect = bool("is_correct").nullable()
+    val score = integer("score").default(0)
+
+    /** Оценка и комментарий куратора для открытых вопросов. */
+    val curatorScore = integer("curator_score").nullable()
+    val curatorComment = text("curator_comment").default("")
+
+    init {
+        uniqueIndex(submissionId, questionId)
+    }
+}
+
