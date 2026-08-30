@@ -1,0 +1,17 @@
+{
+    admin off
+}
+
+{$DOMAIN} {
+    encode zstd gzip
+
+    reverse_proxy nginx:80 {
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-Host {host}
+    }
+
+    log {
+        output stdout
+        format console
+    }
+}
