@@ -43,14 +43,16 @@ class StorageService(private val config: S3Config) {
         sizeBytes: Long,
     ): String = withContext(Dispatchers.IO) {
         val key = "${UUID.randomUUID()}/${originalFileName.replace(Regex("[^A-Za-z0-9._-]"), "_")}"
-        client.putObject(
-            PutObjectArgs.builder()
-                .bucket(bucket)
-                .`object`(key)
-                .contentType(contentType)
-                .stream(stream, sizeBytes, -1)
-                .build()
-        )
+        stream.use { input ->
+            client.putObject(
+                PutObjectArgs.builder()
+                    .bucket(bucket)
+                    .`object`(key)
+                    .contentType(contentType)
+                    .stream(input, sizeBytes, -1)
+                    .build()
+            )
+        }
         key
     }
 
@@ -86,6 +88,7 @@ object FileValidation {
         "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         "image/png", "image/jpeg",
     )
+    val homeworkAttachmentTypes = lectureTypes + setOf("image/webp", "image/gif")
     val submissionTypes = setOf(
         "application/pdf", "application/zip", "application/x-zip-compressed",
         "image/png", "image/jpeg", "text/plain",

@@ -112,6 +112,7 @@ data class QuestionDto(
     val options: List<String>,
     val points: Int,
     val fileUrl: String? = null,
+    val fileContentType: String? = null,
 )
 
 /** Вопрос для админа/куратора — с эталонным ответом. */
@@ -124,6 +125,7 @@ data class QuestionFullDto(
     val correctAnswer: String,
     val points: Int,
     val fileUrl: String? = null,
+    val fileContentType: String? = null,
 )
 
 @Serializable

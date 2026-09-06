@@ -3,6 +3,8 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, apiUpload } from "../../api";
 import { QuestionType, Topic } from "../../types";
 import { ErrorAlert } from "../../components/ui";
+import FilePicker from "../../components/FilePicker";
+import QuestionAttachment from "../../components/QuestionAttachment";
 import SearchSelect from "../../components/SearchSelect";
 
 interface DraftQuestion {
@@ -30,6 +32,30 @@ function newQuestion(type: QuestionType): DraftQuestion {
     points: 1,
     file: null,
   };
+}
+
+function AttachmentPreview({ file, questionNumber }: { file: File | null; questionNumber: number }) {
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!file?.type.startsWith("image/")) {
+      setPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+
+  if (!file || !previewUrl) return null;
+  return (
+    <QuestionAttachment
+      url={previewUrl}
+      contentType={file.type}
+      alt={`Предпросмотр изображения к вопросу ${questionNumber}`}
+      label="Так изображение увидит ученик"
+    />
+  );
 }
 
 export default function AdminHomeworkNew() {
@@ -332,12 +358,14 @@ export default function AdminHomeworkNew() {
             )}
             
             <div className="field">
-              <label>Прикрепить файл к вопросу (необязательно)</label>
-              <input 
-                type="file" 
-                onChange={(e) => updateQuestion(qi, { file: e.target.files?.[0] || null })} 
+              <label>Изображение или файл к вопросу (необязательно)</label>
+              <FilePicker
+                file={q.file}
+                onChange={(file) => updateQuestion(qi, { file })}
+                accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                hint="PNG, JPEG, WebP и GIF будут показаны прямо в задании"
               />
-              {q.file && <div className="muted" style={{ marginTop: 4 }}>Выбран файл: {q.file.name}</div>}
+              <AttachmentPreview file={q.file} questionNumber={qi + 1} />
             </div>
           </div>
         ))}

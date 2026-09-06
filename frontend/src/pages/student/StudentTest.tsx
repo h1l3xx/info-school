@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { api } from "../../api";
 import { HomeworkDetails, Submission, SubmissionDetails } from "../../types";
 import { Empty, ErrorAlert, StatusBadge, formatDate } from "../../components/ui";
+import QuestionAttachment from "../../components/QuestionAttachment";
 
 /** Прохождение теста и просмотр результатов предыдущих попыток. */
 export default function StudentTest() {
@@ -203,11 +204,11 @@ export default function StudentTest() {
                         <span className="muted">{q.points} б.</span>
                       </div>
                       {q.fileUrl && (
-                        <p style={{ marginBottom: 12 }}>
-                          <a href={q.fileUrl} target="_blank" rel="noreferrer" style={{ textDecoration: "underline", fontSize: "14px" }}>
-                            📎 Прикреплённый файл
-                          </a>
-                        </p>
+                        <QuestionAttachment
+                          url={q.fileUrl}
+                          contentType={q.fileContentType}
+                          alt={`Иллюстрация к вопросу ${i + 1}`}
+                        />
                       )}
                       {q.type === "SINGLE_CHOICE" ? (
                         q.options.map((opt, oi) => (

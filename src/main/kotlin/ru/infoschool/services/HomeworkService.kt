@@ -116,7 +116,8 @@ class HomeworkService(private val storage: StorageService) {
             val text: String,
             val options: List<String>,
             val points: Int,
-            val fileKey: String?
+            val fileKey: String?,
+            val fileContentType: String?,
         )
         
         val data = dbQuery {
@@ -132,7 +133,8 @@ class HomeworkService(private val storage: StorageService) {
                         text = it[HomeworkQuestions.text],
                         options = parseOptions(it[HomeworkQuestions.options]),
                         points = it[HomeworkQuestions.points],
-                        fileKey = it[HomeworkQuestions.fileKey]
+                        fileKey = it[HomeworkQuestions.fileKey],
+                        fileContentType = it[HomeworkQuestions.contentType],
                     )
                 }
             Pair(hw, questions)
@@ -148,6 +150,7 @@ class HomeworkService(private val storage: StorageService) {
                 options = q.options,
                 points = q.points,
                 fileUrl = fileUrl,
+                fileContentType = q.fileContentType,
             )
         }
         
@@ -179,6 +182,7 @@ class HomeworkService(private val storage: StorageService) {
                             correctAnswer = it[HomeworkQuestions.correctAnswer],
                             points = it[HomeworkQuestions.points],
                             fileUrl = null, // Will be filled below
+                            fileContentType = it[HomeworkQuestions.contentType],
                         ),
                         it[HomeworkQuestions.fileKey]
                     )

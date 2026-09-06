@@ -18,6 +18,7 @@ import io.ktor.server.plugins.cors.routing.CORS
 import io.ktor.server.plugins.defaultheaders.DefaultHeaders
 import io.ktor.server.plugins.forwardedheaders.XForwardedHeaders
 import io.ktor.server.plugins.origin
+import io.ktor.server.plugins.PayloadTooLargeException
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.path
 import io.ktor.server.response.respond
@@ -34,6 +35,7 @@ import ru.infoschool.routes.adminRoutes
 import ru.infoschool.routes.authRoutes
 import ru.infoschool.routes.commonRoutes
 import ru.infoschool.routes.curatorRoutes
+import ru.infoschool.routes.isMultipartLimitExceeded
 import ru.infoschool.routes.parentRoutes
 import ru.infoschool.routes.statisticsRoutes
 import ru.infoschool.routes.studentRoutes
@@ -46,6 +48,7 @@ import ru.infoschool.services.StatsService
 import ru.infoschool.services.TopicService
 import ru.infoschool.services.UserService
 import ru.infoschool.storage.StorageService
+import java.io.IOException
 import java.time.Duration
 
 fun main(args: Array<String>) = EngineMain.main(args)
@@ -92,6 +95,17 @@ fun Application.module() {
         allowMethod(HttpMethod.Delete)
     }
     install(StatusPages) {
+        exception<PayloadTooLargeException> { call, _ ->
+            call.respond(HttpStatusCode.PayloadTooLarge, ErrorResponse("Файл превышает допустимый размер"))
+        }
+        exception<IOException> { call, cause ->
+            if (cause.isMultipartLimitExceeded()) {
+                call.respond(HttpStatusCode.PayloadTooLarge, ErrorResponse("Файл превышает допустимый размер"))
+            } else {
+                LoggerFactory.getLogger("StatusPages").error("Ошибка ввода-вывода", cause)
+                call.respond(HttpStatusCode.InternalServerError, ErrorResponse("Внутренняя ошибка сервера"))
+            }
+        }
         exception<kotlinx.serialization.SerializationException> { call, cause ->
             call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректное тело запроса: ${cause.message}"))
         }

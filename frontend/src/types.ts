@@ -38,6 +38,7 @@ export interface Question {
   options: string[];
   points: number;
   fileUrl?: string | null;
+  fileContentType?: string | null;
 }
 
 export interface Homework {

@@ -172,24 +172,28 @@ fun Route.adminRoutes(
                     }
                     val maxBytes = config.upload.maxLectureSizeMb * 1024 * 1024
                     val multipart = call.readMultipart(maxBytes)
-                    val file = multipart.file
-                        ?: return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Файл не передан"))
+                    try {
+                        val file = multipart.file
+                            ?: return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Файл не передан"))
 
-                    FileValidation.check(file.contentType, file.size, FileValidation.lectureTypes, config.upload.maxLectureSizeMb)
-                        ?.let { return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse(it)) }
+                        FileValidation.check(file.contentType, file.size, FileValidation.lectureTypes, config.upload.maxLectureSizeMb)
+                            ?.let { return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse(it)) }
 
-                    val key = storage.upload(
-                        storage.lecturesBucket, file.fileName, file.contentType!!, file.stream(), file.size,
-                    )
-                    val lecture = courseService.addLecture(
-                        courseId = courseId,
-                        title = multipart.fields["title"] ?: file.fileName,
-                        description = multipart.fields["description"] ?: "",
-                        fileKey = key,
-                        contentType = file.contentType,
-                        sizeBytes = file.size,
-                    )
-                    call.respond(HttpStatusCode.Created, lecture)
+                        val key = storage.upload(
+                            storage.lecturesBucket, file.fileName, file.contentType!!, file.stream(), file.size,
+                        )
+                        val lecture = courseService.addLecture(
+                            courseId = courseId,
+                            title = multipart.fields["title"] ?: file.fileName,
+                            description = multipart.fields["description"] ?: "",
+                            fileKey = key,
+                            contentType = file.contentType,
+                            sizeBytes = file.size,
+                        )
+                        call.respond(HttpStatusCode.Created, lecture)
+                    } finally {
+                        multipart.close()
+                    }
                 }
             }
 
@@ -210,73 +214,76 @@ fun Route.adminRoutes(
                 post {
                     val maxBytes = config.upload.maxLectureSizeMb * 1024 * 1024
                     val multipart = call.readMultipartWithFiles(maxBytes)
-                    
-                    // Парсим JSON с данными домашнего задания
-                    val reqJson = multipart.fields["data"]
-                        ?: return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Поле 'data' не передано"))
-                    val req = try {
-                        kotlinx.serialization.json.Json.decodeFromString<HomeworkRequest>(reqJson)
-                    } catch (e: Exception) {
-                        return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный формат данных"))
-                    }
-                    
-                    // Валидация даты срока сдачи
-                    if (req.dueDate != null) {
-                        val dueDate = runCatching { java.time.LocalDateTime.parse(req.dueDate) }.getOrNull()
-                        if (dueDate == null) {
-                            return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный формат даты"))
+                    try {
+                        // Парсим JSON с данными домашнего задания
+                        val reqJson = multipart.fields["data"]
+                            ?: return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Поле 'data' не передано"))
+                        val req = try {
+                            kotlinx.serialization.json.Json.decodeFromString<HomeworkRequest>(reqJson)
+                        } catch (e: Exception) {
+                            return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный формат данных"))
                         }
-                        if (dueDate.isBefore(java.time.LocalDateTime.now())) {
-                            return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Срок сдачи не может быть в прошлом"))
-                        }
-                    }
-                    for (q in req.questions) {
-                        val type = runCatching { QuestionType.valueOf(q.type.uppercase()) }.getOrNull()
-                            ?: return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Неизвестный тип вопроса: ${q.type}"))
-                        if (type == QuestionType.SINGLE_CHOICE) {
-                            if (q.options.size < 2) {
-                                return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Вопрос с выбором должен иметь минимум 2 варианта"))
+
+                        // Валидация даты срока сдачи
+                        if (req.dueDate != null) {
+                            val dueDate = runCatching { java.time.LocalDateTime.parse(req.dueDate) }.getOrNull()
+                            if (dueDate == null) {
+                                return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный формат даты"))
                             }
-                            val idx = q.correctAnswer.toIntOrNull()
-                            if (idx == null || idx !in q.options.indices) {
-                                return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный индекс правильного варианта"))
+                            if (dueDate.isBefore(java.time.LocalDateTime.now())) {
+                                return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Срок сдачи не может быть в прошлом"))
                             }
                         }
-                        if (type == QuestionType.MULTIPLE_CHOICE) {
-                            if (q.options.size < 2) {
-                                return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Вопрос с множественным выбором должен иметь минимум 2 варианта"))
+                        for (q in req.questions) {
+                            val type = runCatching { QuestionType.valueOf(q.type.uppercase()) }.getOrNull()
+                                ?: return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Неизвестный тип вопроса: ${q.type}"))
+                            if (type == QuestionType.SINGLE_CHOICE) {
+                                if (q.options.size < 2) {
+                                    return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Вопрос с выбором должен иметь минимум 2 варианта"))
+                                }
+                                val idx = q.correctAnswer.toIntOrNull()
+                                if (idx == null || idx !in q.options.indices) {
+                                    return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный индекс правильного варианта"))
+                                }
                             }
-                            val indices = q.correctAnswer.split(",").map { it.trim() }
-                            if (indices.isEmpty() || indices.any { it.toIntOrNull() == null || it.toInt() !in q.options.indices }) {
-                                return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректные индексы правильных вариантов (должны быть через запятую, например: 0,2,3)"))
+                            if (type == QuestionType.MULTIPLE_CHOICE) {
+                                if (q.options.size < 2) {
+                                    return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Вопрос с множественным выбором должен иметь минимум 2 варианта"))
+                                }
+                                val indices = q.correctAnswer.split(",").map { it.trim() }
+                                if (indices.isEmpty() || indices.any { it.toIntOrNull() == null || it.toInt() !in q.options.indices }) {
+                                    return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректные индексы правильных вариантов (должны быть через запятую, например: 0,2,3)"))
+                                }
+                            }
+                            if (type == QuestionType.TEXT_AUTO && q.correctAnswer.isBlank()) {
+                                return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Для автопроверяемого вопроса нужен эталонный ответ"))
                             }
                         }
-                        if (type == QuestionType.TEXT_AUTO && q.correctAnswer.isBlank()) {
-                            return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Для автопроверяемого вопроса нужен эталонный ответ"))
+
+                        // Создаем домашнее задание без файлов
+                        val homework = homeworkService.createHomework(req, call.userPrincipal().userId)
+
+                        // Получаем ID вопросов в порядке их создания
+                        val questions = homeworkService.homeworkQuestionsFull(homework.id)
+
+                        // Прикрепляем файлы к вопросам
+                        questions.forEachIndexed { index, question ->
+                            val fileKey = "file_$index"
+                            val file = multipart.files[fileKey]
+                            if (file != null) {
+                                FileValidation.check(file.contentType, file.size, FileValidation.homeworkAttachmentTypes, config.upload.maxLectureSizeMb)
+                                    ?.let { return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse(it)) }
+                                val key = storage.upload(
+                                    storage.homeworksBucket, file.fileName, file.contentType!!, file.stream(), file.size,
+                                )
+                                homeworkService.attachFileToQuestion(question.id, key, file.contentType, file.size)
+                            }
                         }
+
+                        call.respond(HttpStatusCode.Created, homework)
+                    } finally {
+                        multipart.close()
                     }
-                    
-                    // Создаем домашнее задание без файлов
-                    val homework = homeworkService.createHomework(req, call.userPrincipal().userId)
-                    
-                    // Получаем ID вопросов в порядке их создания
-                    val questions = homeworkService.homeworkQuestionsFull(homework.id)
-                    
-                    // Прикрепляем файлы к вопросам
-                    questions.forEachIndexed { index, question ->
-                        val fileKey = "file_$index"
-                        val file = multipart.files[fileKey]
-                        if (file != null) {
-                            FileValidation.check(file.contentType, file.size, FileValidation.lectureTypes, config.upload.maxLectureSizeMb)
-                                ?.let { return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse(it)) }
-                            val key = storage.upload(
-                                storage.homeworksBucket, file.fileName, file.contentType!!, file.stream(), file.size,
-                            )
-                            homeworkService.attachFileToQuestion(question.id, key, file.contentType, file.size)
-                        }
-                    }
-                    
-                    call.respond(HttpStatusCode.Created, homework)
                 }
                 get("/{id}/questions") {
                     val id = call.parameters["id"]?.toLongOrNull()
