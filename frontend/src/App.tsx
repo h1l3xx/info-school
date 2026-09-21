@@ -192,6 +192,7 @@ export default function App() {
               <Route path="/admin/courses" element={<AdminCourses />} />
               <Route path="/admin/courses/:id" element={<AdminCourseDetail />} />
               <Route path="/admin/courses/:id/homeworks/new" element={<AdminHomeworkNew />} />
+              <Route path="/admin/courses/:id/homeworks/:homeworkId/edit" element={<AdminHomeworkNew />} />
               <Route path="/admin/topics" element={<AdminTopics />} />
               <Route path="/admin/stats" element={<AdminStats />} />
             </>

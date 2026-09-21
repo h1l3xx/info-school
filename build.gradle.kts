@@ -55,6 +55,7 @@ dependencies {
     // Tests
     testImplementation("io.ktor:ktor-server-test-host:$ktorVersion")
     testImplementation(kotlin("test"))
+    testImplementation("com.h2database:h2:2.3.232")
 }
 
 kotlin {

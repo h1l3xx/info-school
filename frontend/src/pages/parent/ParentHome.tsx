@@ -134,7 +134,7 @@ export default function ParentHome() {
                       return (
                         <tr key={a.id} style={overdue ? { background: "var(--danger-bg)" } : undefined}>
                           <td>
-                            {a.homeworkTitle}
+                            <span className="muted" style={{ marginRight: 6 }}>№{a.homeworkNumber}</span>{a.homeworkTitle}
                             {overdue && (
                               <span className="badge red" style={{ marginLeft: 8 }}>Просрочено</span>
                             )}

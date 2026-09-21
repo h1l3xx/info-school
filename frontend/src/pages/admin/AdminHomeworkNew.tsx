@@ -1,19 +1,23 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, apiUpload } from "../../api";
-import { QuestionType, Topic } from "../../types";
+import { Homework, QuestionFull, QuestionType, Topic } from "../../types";
 import { ErrorAlert } from "../../components/ui";
 import FilePicker from "../../components/FilePicker";
 import QuestionAttachment from "../../components/QuestionAttachment";
 import SearchSelect from "../../components/SearchSelect";
 
 interface DraftQuestion {
+  id?: number;
   type: QuestionType;
   text: string;
   options: string[];
   correctAnswer: string;
   points: number;
   file: File | null;
+  existingFileUrl?: string | null;
+  existingFileContentType?: string | null;
+  keepExistingFile: boolean;
 }
 
 const TYPE_LABELS: Record<QuestionType, string> = {
@@ -31,6 +35,7 @@ function newQuestion(type: QuestionType): DraftQuestion {
     correctAnswer: type === "SINGLE_CHOICE" ? "0" : type === "MULTIPLE_CHOICE" ? "" : "",
     points: 1,
     file: null,
+    keepExistingFile: true,
   };
 }
 
@@ -59,21 +64,54 @@ function AttachmentPreview({ file, questionNumber }: { file: File | null; questi
 }
 
 export default function AdminHomeworkNew() {
-  const { id } = useParams();
+  const { id, homeworkId } = useParams();
+  const editing = Boolean(homeworkId);
   const navigate = useNavigate();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [topicId, setTopicId] = useState("");
   const [maxAttempts, setMaxAttempts] = useState("");
+  const [durationMinutes, setDurationMinutes] = useState("");
+  const [expectedRevision, setExpectedRevision] = useState<number | null>(null);
   const [topics, setTopics] = useState<Topic[]>([]);
   const [questions, setQuestions] = useState<DraftQuestion[]>([newQuestion("SINGLE_CHOICE")]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loadingExisting, setLoadingExisting] = useState(Boolean(homeworkId));
 
   useEffect(() => {
     api<Topic[]>("/api/topics").then(setTopics).catch(console.error);
-  }, []);
+    if (!homeworkId || !id) return;
+    Promise.all([
+      api<Homework[]>(`/api/courses/${id}/homeworks`),
+      api<QuestionFull[]>(`/api/admin/homeworks/${homeworkId}/questions`),
+    ]).then(([homeworks, loadedQuestions]) => {
+      const homework = homeworks.find((item) => item.id === Number(homeworkId));
+      if (!homework) throw new Error("Домашнее задание не найдено");
+      setTitle(homework.title);
+      setDescription(homework.description);
+      setDueDate(homework.dueDate?.slice(0, 10) ?? "");
+      setTopicId(homework.topicId ? String(homework.topicId) : "");
+      setMaxAttempts(homework.maxAttempts ? String(homework.maxAttempts) : "");
+      setDurationMinutes(homework.durationMinutes ? String(homework.durationMinutes) : "");
+      setExpectedRevision(homework.revision);
+      setQuestions(loadedQuestions.map((question) => ({
+        id: question.id,
+        type: question.type,
+        text: question.text,
+        options: question.options,
+        correctAnswer: question.correctAnswer,
+        points: question.points,
+        file: null,
+        existingFileUrl: question.fileUrl,
+        existingFileContentType: question.fileContentType,
+        keepExistingFile: true,
+      })));
+    })
+      .catch((e) => setError(e instanceof Error ? e.message : "Ошибка загрузки"))
+      .finally(() => setLoadingExisting(false));
+  }, [homeworkId, id]);
 
   function updateQuestion(index: number, patch: Partial<DraftQuestion>) {
     setQuestions((qs) => qs.map((q, i) => (i === index ? { ...q, ...patch } : q)));
@@ -130,12 +168,13 @@ export default function AdminHomeworkNew() {
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError(null);
+    if (loadingExisting) return;
     if (questions.length === 0) {
       setError("Добавьте хотя бы один вопрос");
       return;
     }
     // Валидация даты срока сдачи
-    if (dueDate) {
+    if (dueDate && !editing) {
       const selectedDate = new Date(`${dueDate}T23:59:59`);
       const now = new Date();
       if (selectedDate < now) {
@@ -150,17 +189,21 @@ export default function AdminHomeworkNew() {
         "data",
         JSON.stringify({
           courseId: Number(id),
+          expectedRevision: editing ? expectedRevision : null,
           title,
           description,
           dueDate: dueDate ? `${dueDate}T23:59:59` : null,
           topicId: topicId ? Number(topicId) : null,
           maxAttempts: maxAttempts ? Number(maxAttempts) : null,
+          durationMinutes: durationMinutes ? Number(durationMinutes) : null,
           questions: questions.map((q) => ({
+            id: q.id,
             type: q.type,
             text: q.text,
             options: q.options,
             correctAnswer: q.correctAnswer,
             points: q.points,
+            keepExistingFile: q.keepExistingFile,
           })),
         })
       );
@@ -171,7 +214,13 @@ export default function AdminHomeworkNew() {
         }
       });
 
-      await apiUpload("/api/admin/homeworks", formData);
+      await apiUpload(
+        editing ? `/api/admin/homeworks/${homeworkId}` : "/api/admin/homeworks",
+        formData,
+        undefined,
+        true,
+        editing ? "PUT" : "POST",
+      );
       navigate(`/admin/courses/${id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Ошибка");
@@ -183,8 +232,9 @@ export default function AdminHomeworkNew() {
   return (
     <>
       <div className="muted"><Link to={`/admin/courses/${id}`}>← К курсу</Link></div>
-      <h1>Новое домашнее задание</h1>
+      <h1>{editing ? "Редактирование домашнего задания" : "Новое домашнее задание"}</h1>
       <ErrorAlert message={error} />
+      {loadingExisting && <div className="muted">Загрузка задания…</div>}
 
       <form onSubmit={submit}>
         <div className="card">
@@ -214,6 +264,21 @@ export default function AdminHomeworkNew() {
             onChange={setTopicId}
             placeholder="Выберите тему для классификации..."
           />
+        </div>
+
+        <div className="field">
+          <label>Таймер на попытку, минут (опционально)</label>
+          <input
+            type="number"
+            min="1"
+            max="1440"
+            value={durationMinutes}
+            onChange={(e) => setDurationMinutes(e.target.value)}
+            placeholder="Без таймера"
+          />
+          <p className="muted" style={{ marginTop: 4, fontSize: "14px" }}>
+            Отсчёт начинается после нажатия «Начать работу» и не сбрасывается при перезагрузке.
+          </p>
         </div>
 
         <div className="field">
@@ -361,10 +426,30 @@ export default function AdminHomeworkNew() {
               <label>Изображение или файл к вопросу (необязательно)</label>
               <FilePicker
                 file={q.file}
-                onChange={(file) => updateQuestion(qi, { file })}
+                onChange={(file) => updateQuestion(qi, {
+                  file,
+                  keepExistingFile: file ? false : Boolean(q.existingFileUrl),
+                })}
                 accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation"
                 hint="PNG, JPEG, WebP и GIF будут показаны прямо в задании"
               />
+              {q.existingFileUrl && q.keepExistingFile && !q.file && (
+                <div style={{ marginTop: 10 }}>
+                  <QuestionAttachment
+                    url={q.existingFileUrl}
+                    contentType={q.existingFileContentType}
+                    alt={`Текущее вложение к вопросу ${qi + 1}`}
+                    label="Текущее вложение"
+                  />
+                  <button
+                    type="button"
+                    className="secondary small"
+                    onClick={() => updateQuestion(qi, { keepExistingFile: false })}
+                  >
+                    Убрать текущее вложение
+                  </button>
+                </div>
+              )}
               <AttachmentPreview file={q.file} questionNumber={qi + 1} />
             </div>
           </div>
@@ -374,7 +459,7 @@ export default function AdminHomeworkNew() {
           <button type="button" className="secondary" onClick={() => setQuestions((qs) => [...qs, newQuestion("SINGLE_CHOICE")])}>
             + Добавить вопрос
           </button>
-          <button type="submit" disabled={busy} style={{ minWidth: "175px" }}>{busy ? "Сохранение…" : "Сохранить задание"}</button>
+          <button type="submit" disabled={busy || loadingExisting} style={{ minWidth: "175px" }}>{busy ? "Сохранение…" : editing ? "Сохранить изменения" : "Сохранить задание"}</button>
         </div>
       </form>
     </>

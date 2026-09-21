@@ -41,31 +41,42 @@ export interface Question {
   fileContentType?: string | null;
 }
 
+export interface QuestionFull extends Question {
+  correctAnswer: string;
+}
+
 export interface Homework {
   id: number;
   courseId: number;
+  number: number;
   title: string;
   description: string;
   dueDate: string | null;
   topicId?: number | null;
   maxAttempts?: number | null;
+  durationMinutes?: number | null;
+  revision: number;
   questionCount: number;
 }
 
 export interface HomeworkDetails {
   id: number;
   courseId: number;
+  number: number;
   title: string;
   description: string;
   dueDate: string | null;
   topicId?: number | null;
   maxAttempts?: number | null;
+  durationMinutes?: number | null;
+  revision: number;
   questions: Question[];
 }
 
 export interface Assignment {
   id: number;
   homeworkId: number;
+  homeworkNumber: number;
   homeworkTitle: string;
   studentId: number;
   studentName: string;
@@ -106,6 +117,34 @@ export interface AnswerResult {
 export interface SubmissionDetails {
   submission: Submission;
   answers: AnswerResult[];
+  attachments: Attachment[];
+}
+
+export interface Attachment {
+  id: number;
+  originalName: string;
+  contentType: string;
+  sizeBytes: number;
+  url: string;
+}
+
+export interface AttemptState {
+  assignmentId: number;
+  homeworkRevision: number;
+  startedAt: string;
+  expiresAt: string | null;
+  serverNow: string;
+  remainingSeconds: number | null;
+  updatedAt: string;
+  saveVersion: number;
+  answers: { questionId: number; answer: string }[];
+  comment: string;
+  attachments: Attachment[];
+}
+
+export interface DraftSaved {
+  updatedAt: string;
+  saveVersion: number;
 }
 
 export interface StudentStats {
@@ -162,7 +201,7 @@ export const STATUS_LABELS: Record<string, string> = {
   SUBMITTED: "Сдано",
   IN_REVIEW: "На проверке",
   GRADED: "Оценено",
-  RETURNED: "Возвращено",
+  RETURNED: "На доработке",
 };
 
 export const ROLE_LABELS: Record<Role, string> = {

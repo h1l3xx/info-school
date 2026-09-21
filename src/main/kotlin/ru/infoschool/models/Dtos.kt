@@ -83,6 +83,8 @@ data class FileLinkDto(val url: String, val expiresInSeconds: Long)
 
 @Serializable
 data class QuestionRequest(
+    /** Передаётся при редактировании, чтобы сохранить существующее вложение. */
+    val id: Long? = null,
     /** SINGLE_CHOICE | TEXT_AUTO | TEXT_OPEN */
     val type: String,
     val text: String,
@@ -90,6 +92,7 @@ data class QuestionRequest(
     /** Для SINGLE_CHOICE — индекс правильного варианта, для TEXT_AUTO — эталонная строка. */
     val correctAnswer: String = "",
     val points: Int = 1,
+    val keepExistingFile: Boolean = true,
 )
 
 @Serializable
@@ -97,9 +100,13 @@ data class HomeworkRequest(
     val courseId: Long,
     val title: String,
     val description: String,
+    /** Ревизия, которую редактировал администратор; защищает от перезаписи чужих правок. */
+    val expectedRevision: Int? = null,
     val dueDate: String? = null,
     val topicId: Long? = null,
     val maxAttempts: Int? = null,
+    /** null — обычное ДЗ без таймера. */
+    val durationMinutes: Int? = null,
     val questions: List<QuestionRequest> = emptyList(),
 )
 
@@ -132,11 +139,14 @@ data class QuestionFullDto(
 data class HomeworkDto(
     val id: Long,
     val courseId: Long,
+    val number: Int,
     val title: String,
     val description: String,
     val dueDate: String?,
     val topicId: Long? = null,
     val maxAttempts: Int? = null,
+    val durationMinutes: Int? = null,
+    val revision: Int = 1,
     val questionCount: Int = 0,
 )
 
@@ -144,11 +154,14 @@ data class HomeworkDto(
 data class HomeworkDetailsDto(
     val id: Long,
     val courseId: Long,
+    val number: Int,
     val title: String,
     val description: String,
     val dueDate: String?,
     val topicId: Long? = null,
     val maxAttempts: Int? = null,
+    val durationMinutes: Int? = null,
+    val revision: Int = 1,
     val questions: List<QuestionDto>,
 )
 
@@ -165,6 +178,41 @@ data class AnswerRequest(
 data class SubmitAnswersRequest(
     val answers: List<AnswerRequest>,
     val comment: String = "",
+)
+
+@Serializable
+data class SaveDraftRequest(
+    val revision: Int,
+    val answers: List<AnswerRequest>,
+    val comment: String = "",
+    val saveVersion: Long = 0,
+)
+
+@Serializable
+data class DraftSavedDto(val updatedAt: String, val saveVersion: Long)
+
+@Serializable
+data class AttachmentDto(
+    val id: Long,
+    val originalName: String,
+    val contentType: String,
+    val sizeBytes: Long,
+    val url: String,
+)
+
+@Serializable
+data class AttemptStateDto(
+    val assignmentId: Long,
+    val homeworkRevision: Int,
+    val startedAt: String,
+    val expiresAt: String? = null,
+    val serverNow: String,
+    val remainingSeconds: Long? = null,
+    val updatedAt: String,
+    val saveVersion: Long = 0,
+    val answers: List<AnswerRequest> = emptyList(),
+    val comment: String = "",
+    val attachments: List<AttachmentDto> = emptyList(),
 )
 
 @Serializable
@@ -207,6 +255,7 @@ data class BulkAssignHomeworkRequest(
 data class AssignmentDto(
     val id: Long,
     val homeworkId: Long,
+    val homeworkNumber: Int,
     val homeworkTitle: String,
     val studentId: Long,
     val studentName: String,
@@ -236,6 +285,7 @@ data class SubmissionDto(
 data class SubmissionDetailsDto(
     val submission: SubmissionDto,
     val answers: List<AnswerResultDto>,
+    val attachments: List<AttachmentDto> = emptyList(),
 )
 
 @Serializable

@@ -27,6 +27,15 @@ PostgreSQL, Redis, MinIO (S3), Nginx.
 автопроверки. Куратор видит ответы, результаты автопроверки и эталоны,
 проверяет открытые вопросы и выставляет **итоговую оценку** с комментарием.
 
+- Ответы и комментарий автоматически сохраняются в серверный черновик и локально
+  в браузере; после перезагрузки работа восстанавливается.
+- Для ДЗ можно задать серверный таймер. Просроченный черновик автоматически
+  отправляется, даже если вкладка закрыта.
+- К решению можно приложить до пяти изображений PNG/JPEG/WebP/GIF по 10 МБ.
+- Редактирование ДЗ создаёт новую ревизию вопросов: уже начатые и отправленные
+  попытки продолжают использовать свою исходную ревизию.
+- Куратор может фильтровать назначения по номеру ДЗ и статусу.
+
 - **Авторизация**: JWT (access 30 мин) + refresh-токены с ротацией, хранятся в Redis.
 - **RBAC**: роли `ADMIN`, `CURATOR`, `STUDENT`, `PARENT`; проверка на уровне маршрутов.
 - **Пароли**: bcrypt (cost 12).
@@ -81,6 +90,7 @@ cd frontend && npm install && npm run dev   # frontend на :5173 (прокси�
 | POST | `/api/admin/courses/{id}/lectures` | ADMIN | Загрузка лекции (multipart) |
 | POST | `/api/admin/courses/{id}/enrollments` | ADMIN | Запись ученика на курс |
 | POST | `/api/admin/homeworks` | ADMIN | Создание ДЗ с вопросами теста |
+| PUT | `/api/admin/homeworks/{id}` | ADMIN | Новая ревизия существующего ДЗ |
 | GET | `/api/admin/homeworks/{id}/questions` | ADMIN | Вопросы с эталонами |
 | POST | `/api/admin/homeworks/assign` | ADMIN | Назначение ДЗ ученику + куратору |
 | GET | `/api/admin/stats`, `/api/admin/stats/students/{id}` | ADMIN | Статистика |
@@ -95,6 +105,9 @@ cd frontend && npm install && npm run dev   # frontend на :5173 (прокси�
 | GET | `/api/student/lectures/{id}/file` | STUDENT | Presigned-ссылка на лекцию |
 | GET | `/api/student/assignments` | STUDENT | Мои ДЗ |
 | GET | `/api/student/assignments/{id}/homework` | STUDENT | Вопросы теста (без эталонов) |
+| POST | `/api/student/assignments/{id}/attempt/start` | STUDENT | Начать/продолжить попытку и таймер |
+| GET/PUT | `/api/student/assignments/{id}/draft` | STUDENT | Загрузить/автосохранить черновик |
+| POST/DELETE | `/api/student/assignments/{id}/attachments` | STUDENT | Изображения текущей попытки |
 | POST | `/api/student/assignments/{id}/submissions` | STUDENT | Отправка ответов (JSON, автопроверка) |
 | GET | `/api/student/submissions/{id}` | STUDENT | Детали своего решения |
 | GET | `/api/student/stats` | STUDENT | Моя успеваемость |
@@ -129,3 +142,17 @@ frontend/src/                    # frontend (React + Vite + TS)
 ```
 
 Рекомендуемая конфигурация сервера — в `SERVER.md`.
+
+Перед выкладкой на существующую PostgreSQL сделайте резервную копию и примените миграцию
+`scripts/migrations/2026-09-20_homework_workflow.sql` до запуска новой версии;
+при чистой установке таблицы и колонки создаются автоматически. После миграции следует пересобрать одновременно
+backend и frontend, поскольку контракт ДЗ и решения расширен ревизиями и вложениями.
+
+Проверка перед релизом:
+
+```bash
+./gradlew test
+cd frontend
+npm test
+npm run build
+```

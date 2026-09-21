@@ -378,7 +378,7 @@ export default function AdminCourseDetail() {
                   return (
                     <tr key={h.id}>
                       <td>
-                        {h.title}
+                        <span className="muted" style={{ marginRight: 6 }}>№{h.number}</span>{h.title}
                         {overdue && (
                           <span className="badge red" style={{ marginLeft: 8 }}>Просрочено</span>
                         )}
@@ -386,6 +386,9 @@ export default function AdminCourseDetail() {
                       <td>{h.questionCount}</td>
                       <td className="muted">{h.dueDate ? new Date(h.dueDate).toLocaleDateString("ru-RU") : "—"}</td>
                       <td style={{ textAlign: "right" }}>
+                        <Link to={`/admin/courses/${id}/homeworks/${h.id}/edit`}>
+                          <button className="secondary small" style={{ marginRight: 8 }}>Редактировать</button>
+                        </Link>
                         <button
                           className="secondary small"
                           onClick={() => deleteHomework(h.id)}

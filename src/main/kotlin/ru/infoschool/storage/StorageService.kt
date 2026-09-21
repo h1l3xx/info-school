@@ -14,7 +14,13 @@ import java.io.InputStream
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
-class StorageService(private val config: S3Config) {
+interface HomeworkStorage {
+    val submissionsBucket: String
+    val homeworksBucket: String
+    suspend fun presignedGetUrl(bucket: String, key: String): String
+}
+
+class StorageService(private val config: S3Config) : HomeworkStorage {
 
     private val client: MinioClient = MinioClient.builder()
         .endpoint(config.endpoint)
@@ -22,8 +28,8 @@ class StorageService(private val config: S3Config) {
         .build()
 
     val lecturesBucket get() = config.bucketLectures
-    val submissionsBucket get() = config.bucketSubmissions
-    val homeworksBucket get() = config.bucketHomeworks
+    override val submissionsBucket get() = config.bucketSubmissions
+    override val homeworksBucket get() = config.bucketHomeworks
     val presignTtlSeconds get() = config.presignTtlMinutes * 60
 
     fun ensureBuckets() {
@@ -64,7 +70,7 @@ class StorageService(private val config: S3Config) {
      * заменяется на публичный (например, https://example.com/s3). Nginx при
      * проксировании возвращает заголовок Host обратно — подпись остаётся валидной.
      */
-    suspend fun presignedGetUrl(bucket: String, key: String): String = withContext(Dispatchers.IO) {
+    override suspend fun presignedGetUrl(bucket: String, key: String): String = withContext(Dispatchers.IO) {
         val url = client.getPresignedObjectUrl(
             GetPresignedObjectUrlArgs.builder()
                 .method(Method.GET)
@@ -94,6 +100,9 @@ object FileValidation {
         "image/png", "image/jpeg", "text/plain",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     )
+    val submissionImageTypes = setOf(
+        "image/png", "image/jpeg", "image/webp", "image/gif",
+    )
 
     fun check(contentType: String?, sizeBytes: Long, allowed: Set<String>, maxSizeMb: Long): String? {
         if (contentType == null || contentType !in allowed) {
@@ -104,4 +113,21 @@ object FileValidation {
         }
         return null
     }
+
+    /** MIME приходит от браузера, поэтому для изображений дополнительно проверяем сигнатуру файла. */
+    fun checkImageSignature(contentType: String?, input: InputStream): String? {
+        val header = input.use { it.readNBytes(12) }
+        val valid = when (contentType) {
+            "image/png" -> header.startsWithBytes(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+            "image/jpeg" -> header.startsWithBytes(0xFF, 0xD8, 0xFF)
+            "image/gif" -> header.decodeToString().startsWith("GIF87a") || header.decodeToString().startsWith("GIF89a")
+            "image/webp" -> header.startsWithBytes(0x52, 0x49, 0x46, 0x46) &&
+                header.drop(8).take(4).toByteArray().startsWithBytes(0x57, 0x45, 0x42, 0x50)
+            else -> false
+        }
+        return if (valid) null else "Содержимое файла не соответствует формату изображения"
+    }
+
+    private fun ByteArray.startsWithBytes(vararg bytes: Int): Boolean =
+        size >= bytes.size && bytes.indices.all { this[it].toInt() and 0xFF == bytes[it] }
 }

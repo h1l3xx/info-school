@@ -77,7 +77,7 @@ export async function api<T>(
 }
 
 /**
- * Загрузка файла через multipart (лекции) с прогрессом.
+ * Загрузка multipart с прогрессом и настраиваемым HTTP-методом.
  * Используется XMLHttpRequest — fetch не умеет отдавать прогресс отправки.
  */
 export function apiUpload<T>(
@@ -85,10 +85,11 @@ export function apiUpload<T>(
   formData: FormData,
   onProgress?: (percent: number) => void,
   retry = true,
+  method = "POST",
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", path);
+    xhr.open(method, path);
     const token = getAccessToken();
     if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
 
@@ -100,7 +101,7 @@ export function apiUpload<T>(
 
     xhr.onload = async () => {
       if (xhr.status === 401 && retry && (await refreshTokens())) {
-        apiUpload<T>(path, formData, onProgress, false).then(resolve, reject);
+        apiUpload<T>(path, formData, onProgress, false, method).then(resolve, reject);
         return;
       }
       if (xhr.status >= 200 && xhr.status < 300) {

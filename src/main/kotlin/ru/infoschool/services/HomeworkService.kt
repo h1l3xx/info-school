@@ -3,11 +3,17 @@ package ru.infoschool.services
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import org.jetbrains.exposed.dao.id.EntityID
 import org.jetbrains.exposed.sql.JoinType
 import org.jetbrains.exposed.sql.Op
 import org.jetbrains.exposed.sql.ResultRow
+import org.jetbrains.exposed.sql.SortOrder
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.inList
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.isNull
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.isNotNull
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.less
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.lessEq
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.insert
@@ -19,6 +25,8 @@ import ru.infoschool.db.HomeworkQuestions
 import ru.infoschool.db.Homeworks
 import ru.infoschool.db.QuestionType
 import ru.infoschool.db.SubmissionAnswers
+import ru.infoschool.db.SubmissionAttachments
+import ru.infoschool.db.SubmissionDrafts
 import ru.infoschool.db.SubmissionStatus
 import ru.infoschool.db.Submissions
 import ru.infoschool.db.Users
@@ -26,27 +34,66 @@ import ru.infoschool.db.dbQuery
 import ru.infoschool.models.AnswerRequest
 import ru.infoschool.models.AnswerResultDto
 import ru.infoschool.models.AssignmentDto
+import ru.infoschool.models.AttachmentDto
+import ru.infoschool.models.AttemptStateDto
+import ru.infoschool.models.DraftSavedDto
 import ru.infoschool.models.HomeworkDetailsDto
 import ru.infoschool.models.HomeworkDto
 import ru.infoschool.models.HomeworkRequest
 import ru.infoschool.models.QuestionDto
 import ru.infoschool.models.QuestionFullDto
 import ru.infoschool.models.ReviewRequest
+import ru.infoschool.models.SaveDraftRequest
 import ru.infoschool.models.SubmissionDetailsDto
 import ru.infoschool.models.SubmissionDto
-import ru.infoschool.storage.StorageService
+import ru.infoschool.storage.HomeworkStorage
+import java.time.Clock
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
-class HomeworkService(private val storage: StorageService) {
+enum class HomeworkActionError {
+    NOT_FOUND,
+    REVISION_CONFLICT,
+    DEADLINE_PASSED,
+    ATTEMPT_LIMIT,
+    TIMER_EXPIRED,
+    ATTEMPT_NOT_STARTED,
+    ATTEMPT_ALREADY_PENDING,
+    ATTACHMENT_LIMIT,
+    INVALID_PAYLOAD,
+}
 
+class HomeworkActionException(
+    val reason: HomeworkActionError,
+    override val message: String,
+) : RuntimeException(message)
+
+class HomeworkService(
+    private val storage: HomeworkStorage,
+    private val clock: Clock = Clock.systemDefaultZone(),
+) {
     private val dateFormat = DateTimeFormatter.ISO_LOCAL_DATE_TIME
     private val optionsSerializer = ListSerializer(String.serializer())
+    private val answersSerializer = ListSerializer(AnswerRequest.serializer())
+    private val json = Json { ignoreUnknownKeys = true }
 
-    private fun parseOptions(json: String): List<String> =
-        runCatching { Json.decodeFromString(optionsSerializer, json) }.getOrDefault(emptyList())
+    private fun now(): LocalDateTime = LocalDateTime.now(clock)
 
-    private fun toSubmissionDto(row: ResultRow) = SubmissionDto(
+    // Autosave timestamps cross browser/server time zones; unlike due dates they
+    // must carry an offset so a local fallback can be compared correctly.
+    private fun draftTimestamp(value: LocalDateTime): String =
+        value.atZone(clock.zone).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+
+    private fun parseOptions(value: String): List<String> =
+        runCatching { json.decodeFromString(optionsSerializer, value) }.getOrDefault(emptyList())
+
+    private fun parseAnswers(value: String): List<AnswerRequest> =
+        runCatching { json.decodeFromString(answersSerializer, value) }.getOrDefault(emptyList())
+
+    private fun encodeAnswers(value: List<AnswerRequest>): String =
+        json.encodeToString(answersSerializer, value)
+
+    private fun toSubmissionDto(row: ResultRow, hasAttachments: Boolean = false) = SubmissionDto(
         id = row[Submissions.id].value,
         assignmentId = row[Submissions.assignmentId].value,
         status = row[Submissions.status].name,
@@ -57,59 +104,150 @@ class HomeworkService(private val storage: StorageService) {
         curatorComment = row[Submissions.curatorComment],
         submittedAt = row[Submissions.submittedAt].format(dateFormat),
         gradedAt = row[Submissions.gradedAt]?.format(dateFormat),
-        hasFile = row[Submissions.fileKey] != null,
+        hasFile = row[Submissions.fileKey] != null || hasAttachments,
     )
 
-    // ---------- Создание ДЗ с вопросами ----------
+    // ---------- Создание и безопасное редактирование ДЗ ----------
 
     suspend fun createHomework(req: HomeworkRequest, adminId: Long): HomeworkDto {
-        val due = req.dueDate?.takeIf { it.isNotBlank() }?.let { LocalDateTime.parse(it, dateFormat) }
+        val due = parseDueDate(req.dueDate)
         return dbQuery {
+            val usedNumbers = Homeworks.selectAll().where { Homeworks.courseId eq req.courseId }
+                .mapNotNull { it[Homeworks.number] }.toSet()
+            var homeworkNumber = 1
+            while (homeworkNumber in usedNumbers) homeworkNumber++
             val id = Homeworks.insertAndGetId {
                 it[courseId] = req.courseId
-                it[title] = req.title
+                it[number] = homeworkNumber
+                it[title] = req.title.trim()
                 it[description] = req.description
                 it[dueDate] = due
                 it[topicId] = req.topicId
                 it[maxAttempts] = req.maxAttempts
+                it[durationMinutes] = req.durationMinutes
+                it[revision] = 1
                 it[createdBy] = adminId
-                it[createdAt] = LocalDateTime.now()
+                it[createdAt] = now()
             }.value
-            req.questions.forEachIndexed { index, q ->
-                HomeworkQuestions.insert {
-                    it[homeworkId] = id
-                    it[position] = index
-                    it[type] = QuestionType.valueOf(q.type.uppercase())
-                    it[text] = q.text
-                    it[options] = Json.encodeToString(optionsSerializer, q.options)
-                    it[correctAnswer] = q.correctAnswer
-                    it[points] = q.points
+            insertQuestions(id, revision = 1, req = req, previous = emptyMap())
+            homeworkDto(id, homeworkNumber, req, revision = 1)
+        }
+    }
+
+    /** Старые вопросы остаются неизменными для уже отправленных решений. */
+    suspend fun updateHomework(homeworkId: Long, req: HomeworkRequest, adminId: Long): HomeworkDto? {
+        val due = parseDueDate(req.dueDate)
+        return dbQuery {
+            val homework = Homeworks.selectAll().where { Homeworks.id eq homeworkId }.singleOrNull()
+                ?: return@dbQuery null
+            if (homework[Homeworks.courseId].value != req.courseId) return@dbQuery null
+            if (req.expectedRevision != null && homework[Homeworks.revision] != req.expectedRevision) {
+                throw HomeworkActionException(
+                    HomeworkActionError.REVISION_CONFLICT,
+                    "Домашнее задание уже изменено. Обновите страницу перед сохранением",
+                )
+            }
+
+            val previous = HomeworkQuestions.selectAll()
+                .where { (HomeworkQuestions.homeworkId eq homeworkId) and (HomeworkQuestions.active eq true) }
+                .associateBy { it[HomeworkQuestions.id].value }
+            val newRevision = homework[Homeworks.revision] + 1
+
+            val updated = Homeworks.update({
+                (Homeworks.id eq homeworkId) and (Homeworks.revision eq homework[Homeworks.revision])
+            }) {
+                it[title] = req.title.trim()
+                it[description] = req.description
+                it[dueDate] = due
+                it[topicId] = req.topicId
+                it[maxAttempts] = req.maxAttempts
+                it[durationMinutes] = req.durationMinutes
+                it[revision] = newRevision
+                it[updatedBy] = adminId
+                it[updatedAt] = now()
+            }
+            if (updated == 0) {
+                throw HomeworkActionException(
+                    HomeworkActionError.REVISION_CONFLICT,
+                    "Домашнее задание уже изменено. Обновите страницу перед сохранением",
+                )
+            }
+            HomeworkQuestions.update({
+                (HomeworkQuestions.homeworkId eq homeworkId) and (HomeworkQuestions.active eq true)
+            }) { it[active] = false }
+            insertQuestions(homeworkId, newRevision, req, previous)
+
+            homeworkDto(homeworkId, homework[Homeworks.number] ?: homeworkId.toInt(), req, newRevision)
+        }
+    }
+
+    private fun parseDueDate(value: String?): LocalDateTime? =
+        value?.takeIf { it.isNotBlank() }?.let { LocalDateTime.parse(it, dateFormat) }
+
+    private fun homeworkDto(id: Long, number: Int, req: HomeworkRequest, revision: Int) = HomeworkDto(
+        id = id,
+        courseId = req.courseId,
+        number = number,
+        title = req.title.trim(),
+        description = req.description,
+        dueDate = req.dueDate,
+        topicId = req.topicId,
+        maxAttempts = req.maxAttempts,
+        durationMinutes = req.durationMinutes,
+        revision = revision,
+        questionCount = req.questions.size,
+    )
+
+    private fun insertQuestions(
+        homeworkId: Long,
+        revision: Int,
+        req: HomeworkRequest,
+        previous: Map<Long, ResultRow>,
+    ) {
+        req.questions.forEachIndexed { index, question ->
+            val old = question.id?.let(previous::get)
+            HomeworkQuestions.insert {
+                it[this.homeworkId] = homeworkId
+                it[position] = index
+                it[type] = QuestionType.valueOf(question.type.uppercase())
+                it[text] = question.text
+                it[options] = json.encodeToString(optionsSerializer, question.options)
+                it[correctAnswer] = question.correctAnswer
+                it[points] = question.points
+                it[this.revision] = revision
+                it[active] = true
+                if (old != null && question.keepExistingFile) {
+                    it[fileKey] = old[HomeworkQuestions.fileKey]
+                    it[contentType] = old[HomeworkQuestions.contentType]
+                    it[sizeBytes] = old[HomeworkQuestions.sizeBytes]
                 }
             }
-            HomeworkDto(id, req.courseId, req.title, req.description, req.dueDate, req.topicId, req.maxAttempts, req.questions.size)
         }
     }
 
     suspend fun homeworksOfCourse(courseId: Long): List<HomeworkDto> = dbQuery {
         val counts = HomeworkQuestions.selectAll()
+            .where { HomeworkQuestions.active eq true }
             .groupBy { it[HomeworkQuestions.homeworkId].value }
             .mapValues { it.value.size }
         Homeworks.selectAll().where { Homeworks.courseId eq courseId }.orderBy(Homeworks.id).map {
             HomeworkDto(
                 id = it[Homeworks.id].value,
                 courseId = it[Homeworks.courseId].value,
+                number = it[Homeworks.number] ?: it[Homeworks.id].value.toInt(),
                 title = it[Homeworks.title],
                 description = it[Homeworks.description],
                 dueDate = it[Homeworks.dueDate]?.format(dateFormat),
                 topicId = it[Homeworks.topicId]?.value,
                 maxAttempts = it[Homeworks.maxAttempts],
+                durationMinutes = it[Homeworks.durationMinutes],
+                revision = it[Homeworks.revision],
                 questionCount = counts[it[Homeworks.id].value] ?: 0,
             )
         }
     }
 
-    /** Вопросы для ученика — без эталонных ответов. */
-    suspend fun homeworkDetails(homeworkId: Long): HomeworkDetailsDto? {
+    suspend fun homeworkDetails(homeworkId: Long, revision: Int? = null): HomeworkDetailsDto? {
         data class QuestionData(
             val id: Long,
             val type: String,
@@ -119,12 +257,16 @@ class HomeworkService(private val storage: StorageService) {
             val fileKey: String?,
             val fileContentType: String?,
         )
-        
+
         val data = dbQuery {
-            val hw = Homeworks.selectAll().where { Homeworks.id eq homeworkId }.singleOrNull()
+            val homework = Homeworks.selectAll().where { Homeworks.id eq homeworkId }.singleOrNull()
                 ?: return@dbQuery null
+            val selectedRevision = revision ?: homework[Homeworks.revision]
             val questions = HomeworkQuestions.selectAll()
-                .where { HomeworkQuestions.homeworkId eq homeworkId }
+                .where {
+                    (HomeworkQuestions.homeworkId eq homeworkId) and
+                        (HomeworkQuestions.revision eq selectedRevision)
+                }
                 .orderBy(HomeworkQuestions.position)
                 .map {
                     QuestionData(
@@ -137,81 +279,86 @@ class HomeworkService(private val storage: StorageService) {
                         fileContentType = it[HomeworkQuestions.contentType],
                     )
                 }
-            Pair(hw, questions)
+            Triple(homework, selectedRevision, questions)
         } ?: return null
-        
-        val (hw, questions) = data
-        val questionsWithUrls = questions.map { q ->
-            val fileUrl = q.fileKey?.let { storage.presignedGetUrl(storage.homeworksBucket, it) }
-            QuestionDto(
-                id = q.id,
-                type = q.type,
-                text = q.text,
-                options = q.options,
-                points = q.points,
-                fileUrl = fileUrl,
-                fileContentType = q.fileContentType,
-            )
-        }
-        
+
+        val (homework, selectedRevision, questions) = data
         return HomeworkDetailsDto(
-            id = hw[Homeworks.id].value,
-            courseId = hw[Homeworks.courseId].value,
-            title = hw[Homeworks.title],
-            description = hw[Homeworks.description],
-            dueDate = hw[Homeworks.dueDate]?.format(dateFormat),
-            topicId = hw[Homeworks.topicId]?.value,
-            maxAttempts = hw[Homeworks.maxAttempts],
-            questions = questionsWithUrls,
+            id = homework[Homeworks.id].value,
+            courseId = homework[Homeworks.courseId].value,
+            number = homework[Homeworks.number] ?: homework[Homeworks.id].value.toInt(),
+            title = homework[Homeworks.title],
+            description = homework[Homeworks.description],
+            dueDate = homework[Homeworks.dueDate]?.format(dateFormat),
+            topicId = homework[Homeworks.topicId]?.value,
+            maxAttempts = homework[Homeworks.maxAttempts],
+            durationMinutes = homework[Homeworks.durationMinutes],
+            revision = selectedRevision,
+            questions = questions.map { question ->
+                QuestionDto(
+                    id = question.id,
+                    type = question.type,
+                    text = question.text,
+                    options = question.options,
+                    points = question.points,
+                    fileUrl = question.fileKey?.let { storage.presignedGetUrl(storage.homeworksBucket, it) },
+                    fileContentType = question.fileContentType,
+                )
+            },
         )
     }
 
-    /** Вопросы с эталонами — для админа/куратора. */
     suspend fun homeworkQuestionsFull(homeworkId: Long): List<QuestionFullDto> {
         val questions = dbQuery {
             HomeworkQuestions.selectAll()
-                .where { HomeworkQuestions.homeworkId eq homeworkId }
+                .where { (HomeworkQuestions.homeworkId eq homeworkId) and (HomeworkQuestions.active eq true) }
                 .orderBy(HomeworkQuestions.position)
                 .map {
-                    Pair(
-                        QuestionFullDto(
-                            id = it[HomeworkQuestions.id].value,
-                            type = it[HomeworkQuestions.type].name,
-                            text = it[HomeworkQuestions.text],
-                            options = parseOptions(it[HomeworkQuestions.options]),
-                            correctAnswer = it[HomeworkQuestions.correctAnswer],
-                            points = it[HomeworkQuestions.points],
-                            fileUrl = null, // Will be filled below
-                            fileContentType = it[HomeworkQuestions.contentType],
-                        ),
-                        it[HomeworkQuestions.fileKey]
-                    )
+                    QuestionFullDto(
+                        id = it[HomeworkQuestions.id].value,
+                        type = it[HomeworkQuestions.type].name,
+                        text = it[HomeworkQuestions.text],
+                        options = parseOptions(it[HomeworkQuestions.options]),
+                        correctAnswer = it[HomeworkQuestions.correctAnswer],
+                        points = it[HomeworkQuestions.points],
+                        fileUrl = null,
+                        fileContentType = it[HomeworkQuestions.contentType],
+                    ) to it[HomeworkQuestions.fileKey]
                 }
         }
-        
-        return questions.map { (question, fileKey) ->
-            val fileUrl = fileKey?.let { storage.presignedGetUrl(storage.homeworksBucket, it) }
-            question.copy(fileUrl = fileUrl)
+        return questions.map { (question, key) ->
+            question.copy(fileUrl = key?.let { storage.presignedGetUrl(storage.homeworksBucket, it) })
         }
     }
 
     suspend fun getHomework(id: Long): HomeworkDto? = dbQuery {
         Homeworks.selectAll().where { Homeworks.id eq id }.singleOrNull()?.let {
+            val count = HomeworkQuestions.selectAll()
+                .where { (HomeworkQuestions.homeworkId eq id) and (HomeworkQuestions.active eq true) }
+                .count().toInt()
             HomeworkDto(
                 id = it[Homeworks.id].value,
                 courseId = it[Homeworks.courseId].value,
+                number = it[Homeworks.number] ?: it[Homeworks.id].value.toInt(),
                 title = it[Homeworks.title],
                 description = it[Homeworks.description],
                 dueDate = it[Homeworks.dueDate]?.format(dateFormat),
                 topicId = it[Homeworks.topicId]?.value,
                 maxAttempts = it[Homeworks.maxAttempts],
+                durationMinutes = it[Homeworks.durationMinutes],
+                revision = it[Homeworks.revision],
+                questionCount = count,
             )
         }
     }
-    
-    /** Добавить файл к конкретному вопросу. */
-    suspend fun attachFileToQuestion(questionId: Long, fileKey: String, contentType: String, sizeBytes: Long): Boolean = dbQuery {
-        HomeworkQuestions.update({ HomeworkQuestions.id eq questionId }) {
+
+    suspend fun attachFileToQuestion(
+        questionId: Long,
+        fileKey: String,
+        contentType: String,
+        sizeBytes: Long,
+    ): Boolean = dbQuery {
+        HomeworkQuestions.update({ (HomeworkQuestions.id eq questionId) and (HomeworkQuestions.active eq true) }) {
             it[this.fileKey] = fileKey
             it[this.contentType] = contentType
             it[this.sizeBytes] = sizeBytes
@@ -229,32 +376,27 @@ class HomeworkService(private val storage: StorageService) {
             it[this.homeworkId] = homeworkId
             it[this.studentId] = studentId
             it[this.curatorId] = curatorId
-            it[assignedAt] = LocalDateTime.now()
+            it[assignedAt] = now()
         }.value
     }
 
     private fun assignmentRows(condition: Op<Boolean>): List<AssignmentDto> {
-        val latestSubmission = Submissions
-            .selectAll()
-            .orderBy(Submissions.id)
+        val latestSubmission = Submissions.selectAll().orderBy(Submissions.id)
             .associateBy { it[Submissions.assignmentId].value }
-        
-        // Получаем полный максимум для каждого домашнего задания (сумма всех points вопросов)
-        val homeworkMaxScores = HomeworkQuestions
-            .selectAll()
+        val homeworkMaxScores = HomeworkQuestions.selectAll()
+            .where { HomeworkQuestions.active eq true }
             .groupBy { it[HomeworkQuestions.homeworkId].value }
             .mapValues { (_, questions) -> questions.sumOf { it[HomeworkQuestions.points] } }
-        
+
         return (HomeworkAssignments innerJoin Homeworks)
             .join(Users, JoinType.INNER, HomeworkAssignments.studentId, Users.id)
-            .selectAll()
-            .where { condition }
-            .map { row ->
+            .selectAll().where { condition }.map { row ->
                 val submission = latestSubmission[row[HomeworkAssignments.id].value]
                 val homeworkId = row[Homeworks.id].value
                 AssignmentDto(
                     id = row[HomeworkAssignments.id].value,
                     homeworkId = homeworkId,
+                    homeworkNumber = row[Homeworks.number] ?: homeworkId.toInt(),
                     homeworkTitle = row[Homeworks.title],
                     studentId = row[HomeworkAssignments.studentId].value,
                     studentName = row[Users.fullName],
@@ -262,7 +404,7 @@ class HomeworkService(private val storage: StorageService) {
                     status = submission?.get(Submissions.status)?.name ?: "NOT_SUBMITTED",
                     grade = submission?.get(Submissions.grade),
                     maxScore = homeworkMaxScores[homeworkId],
-                    dueDate = row[Homeworks.dueDate]?.toString(),
+                    dueDate = row[Homeworks.dueDate]?.format(dateFormat),
                 )
             }
     }
@@ -276,26 +418,292 @@ class HomeworkService(private val storage: StorageService) {
     }
 
     suspend fun assignmentOwner(assignmentId: Long): Pair<Long, Long>? = dbQuery {
-        HomeworkAssignments.selectAll()
-            .where { HomeworkAssignments.id eq assignmentId }
-            .singleOrNull()
+        HomeworkAssignments.selectAll().where { HomeworkAssignments.id eq assignmentId }.singleOrNull()
             ?.let { it[HomeworkAssignments.studentId].value to it[HomeworkAssignments.curatorId].value }
     }
 
     suspend fun assignmentHomeworkId(assignmentId: Long): Long? = dbQuery {
-        HomeworkAssignments.selectAll()
-            .where { HomeworkAssignments.id eq assignmentId }
-            .singleOrNull()
+        HomeworkAssignments.selectAll().where { HomeworkAssignments.id eq assignmentId }.singleOrNull()
             ?.get(HomeworkAssignments.homeworkId)?.value
+    }
+
+    // ---------- Черновик, автосохранение и таймер ----------
+
+    suspend fun startAttempt(assignmentId: Long): AttemptStateDto {
+        dbQuery {
+            val (assignment, homework) = assignmentAndHomework(assignmentId)
+            val currentRevision = homework[Homeworks.revision]
+            val existing = SubmissionDrafts.selectAll()
+                .where { SubmissionDrafts.assignmentId eq assignmentId }.singleOrNull()
+            if (existing != null) return@dbQuery
+
+            validateCanStart(assignmentId, homework)
+            val startedAt = now()
+            val byDuration = homework[Homeworks.durationMinutes]?.let { startedAt.plusMinutes(it.toLong()) }
+            val dueDate = homework[Homeworks.dueDate]
+            // A due date closes an ordinary homework, but must not auto-submit
+            // a blank draft simply because the student once opened its form.
+            val expiresAt = byDuration?.let { durationEnd ->
+                dueDate?.let { minOf(durationEnd, it) } ?: durationEnd
+            }
+            SubmissionDrafts.insert {
+                it[this.assignmentId] = assignment[HomeworkAssignments.id].value
+                it[homeworkRevision] = currentRevision
+                it[timed] = byDuration != null
+                it[answersJson] = "[]"
+                it[studentComment] = ""
+                it[saveVersion] = 0
+                it[this.startedAt] = startedAt
+                it[this.expiresAt] = expiresAt
+                it[updatedAt] = startedAt
+            }
+        }
+        return currentAttempt(assignmentId)
+            ?: throw HomeworkActionException(HomeworkActionError.NOT_FOUND, "Не удалось начать работу")
+    }
+
+    suspend fun currentAttempt(assignmentId: Long): AttemptStateDto? {
+        val draft = dbQuery {
+            SubmissionDrafts.selectAll().where { SubmissionDrafts.assignmentId eq assignmentId }.singleOrNull()
+        } ?: return null
+        return attemptState(draft)
+    }
+
+    suspend fun currentAttemptRevision(assignmentId: Long): Int? = dbQuery {
+        SubmissionDrafts.selectAll().where { SubmissionDrafts.assignmentId eq assignmentId }.singleOrNull()
+            ?.get(SubmissionDrafts.homeworkRevision)
+    }
+
+    suspend fun saveDraft(assignmentId: Long, request: SaveDraftRequest): DraftSavedDto = dbQuery {
+        val (assignment, homework) = assignmentAndHomework(assignmentId)
+        val draft = SubmissionDrafts.selectAll()
+            .where { SubmissionDrafts.assignmentId eq assignmentId }.singleOrNull()
+            ?: throw HomeworkActionException(
+                HomeworkActionError.ATTEMPT_NOT_STARTED,
+                "Сначала начните выполнение задания",
+            )
+        if (draft[SubmissionDrafts.homeworkRevision] != request.revision) {
+            throw HomeworkActionException(
+                HomeworkActionError.REVISION_CONFLICT,
+                "Задание было изменено. Обновите страницу перед продолжением",
+            )
+        }
+        if (!draft[SubmissionDrafts.timed] &&
+            homework[Homeworks.dueDate]?.let { !now().isBefore(it) } == true
+        ) {
+            throw HomeworkActionException(HomeworkActionError.DEADLINE_PASSED, "Срок сдачи задания истёк")
+        }
+        if (draft[SubmissionDrafts.expiresAt]?.let { !now().isBefore(it) } == true) {
+            throw HomeworkActionException(HomeworkActionError.TIMER_EXPIRED, "Время выполнения истекло")
+        }
+        val requestedVersion = if (request.saveVersion <= 0) {
+            draft[SubmissionDrafts.saveVersion] + 1
+        } else {
+            request.saveVersion
+        }
+        if (requestedVersion <= draft[SubmissionDrafts.saveVersion]) {
+            return@dbQuery DraftSavedDto(
+                updatedAt = draftTimestamp(draft[SubmissionDrafts.updatedAt]),
+                saveVersion = draft[SubmissionDrafts.saveVersion],
+            )
+        }
+        validateAnswerPayload(
+            homeworkId = assignment[HomeworkAssignments.homeworkId].value,
+            revision = request.revision,
+            answers = request.answers,
+            comment = request.comment,
+        )
+        val savedAt = now()
+        val updated = SubmissionDrafts.update({
+            (SubmissionDrafts.id eq draft[SubmissionDrafts.id]) and
+                (SubmissionDrafts.saveVersion less requestedVersion)
+        }) {
+            it[answersJson] = encodeAnswers(request.answers)
+            it[studentComment] = request.comment
+            it[saveVersion] = requestedVersion
+            it[updatedAt] = savedAt
+        }
+        if (updated > 0) DraftSavedDto(draftTimestamp(savedAt), requestedVersion)
+        else {
+            val current = SubmissionDrafts.selectAll()
+                .where { SubmissionDrafts.id eq draft[SubmissionDrafts.id] }.single()
+            DraftSavedDto(
+                draftTimestamp(current[SubmissionDrafts.updatedAt]),
+                current[SubmissionDrafts.saveVersion],
+            )
+        }
+    }
+
+    private fun assignmentAndHomework(assignmentId: Long): Pair<ResultRow, ResultRow> {
+        val assignment = HomeworkAssignments.selectAll()
+            .where { HomeworkAssignments.id eq assignmentId }.singleOrNull()
+            ?: throw HomeworkActionException(HomeworkActionError.NOT_FOUND, "Назначение не найдено")
+        val homework = Homeworks.selectAll()
+            .where { Homeworks.id eq assignment[HomeworkAssignments.homeworkId].value }.single()
+        return assignment to homework
+    }
+
+    private fun validateCanStart(assignmentId: Long, homework: ResultRow) {
+        val currentTime = now()
+        if (homework[Homeworks.dueDate]?.let { !currentTime.isBefore(it) } == true) {
+            throw HomeworkActionException(HomeworkActionError.DEADLINE_PASSED, "Срок сдачи задания истёк")
+        }
+        val attempts = Submissions.selectAll().where { Submissions.assignmentId eq assignmentId }.count()
+        if (homework[Homeworks.maxAttempts]?.let { attempts >= it } == true) {
+            throw HomeworkActionException(HomeworkActionError.ATTEMPT_LIMIT, "Количество попыток исчерпано")
+        }
+        val hasPending = Submissions.selectAll().where {
+            (Submissions.assignmentId eq assignmentId) and
+                (Submissions.status inList listOf(SubmissionStatus.SUBMITTED, SubmissionStatus.IN_REVIEW))
+        }.any()
+        if (hasPending) {
+            throw HomeworkActionException(
+                HomeworkActionError.ATTEMPT_ALREADY_PENDING,
+                "Предыдущая работа ещё находится на проверке",
+            )
+        }
+    }
+
+    private data class AttachmentData(
+        val id: Long,
+        val originalName: String,
+        val contentType: String,
+        val sizeBytes: Long,
+        val fileKey: String,
+    )
+
+    private suspend fun attemptState(draft: ResultRow): AttemptStateDto {
+        val assignmentId = draft[SubmissionDrafts.assignmentId].value
+        val attachments = attachmentDtos(attachmentData(assignmentId = assignmentId, submissionId = null))
+        return AttemptStateDto(
+            assignmentId = assignmentId,
+            homeworkRevision = draft[SubmissionDrafts.homeworkRevision],
+            startedAt = draft[SubmissionDrafts.startedAt].format(dateFormat),
+            expiresAt = draft[SubmissionDrafts.expiresAt]?.format(dateFormat),
+            serverNow = now().format(dateFormat),
+            remainingSeconds = draft[SubmissionDrafts.expiresAt]
+                ?.let { java.time.Duration.between(now(), it).seconds.coerceAtLeast(0) },
+            updatedAt = draftTimestamp(draft[SubmissionDrafts.updatedAt]),
+            saveVersion = draft[SubmissionDrafts.saveVersion],
+            answers = parseAnswers(draft[SubmissionDrafts.answersJson]),
+            comment = draft[SubmissionDrafts.studentComment],
+            attachments = attachments,
+        )
+    }
+
+    suspend fun addDraftAttachment(
+        assignmentId: Long,
+        fileKey: String,
+        originalName: String,
+        contentType: String,
+        sizeBytes: Long,
+    ): AttachmentDto {
+        val id = dbQuery {
+            val (_, homework) = assignmentAndHomework(assignmentId)
+            val draft = SubmissionDrafts.selectAll()
+                .where { SubmissionDrafts.assignmentId eq assignmentId }.singleOrNull()
+                ?: throw HomeworkActionException(HomeworkActionError.ATTEMPT_NOT_STARTED, "Сначала начните работу")
+            if (!draft[SubmissionDrafts.timed] &&
+                homework[Homeworks.dueDate]?.let { !now().isBefore(it) } == true
+            ) {
+                throw HomeworkActionException(HomeworkActionError.DEADLINE_PASSED, "Срок сдачи задания истёк")
+            }
+            if (draft[SubmissionDrafts.expiresAt]?.let { !now().isBefore(it) } == true) {
+                throw HomeworkActionException(HomeworkActionError.TIMER_EXPIRED, "Время выполнения истекло")
+            }
+            val count = SubmissionAttachments.selectAll().where {
+                (SubmissionAttachments.assignmentId eq assignmentId) and SubmissionAttachments.submissionId.isNull()
+            }.count()
+            if (count >= MAX_ATTACHMENTS) {
+                throw HomeworkActionException(
+                    HomeworkActionError.ATTACHMENT_LIMIT,
+                    "Можно прикрепить не более $MAX_ATTACHMENTS изображений",
+                )
+            }
+            SubmissionAttachments.insertAndGetId {
+                it[this.assignmentId] = assignmentId
+                it[this.fileKey] = fileKey
+                it[this.originalName] = originalName.take(255)
+                it[this.contentType] = contentType
+                it[this.sizeBytes] = sizeBytes
+                it[createdAt] = now()
+            }.value
+        }
+        return AttachmentDto(
+            id = id,
+            originalName = originalName.take(255),
+            contentType = contentType,
+            sizeBytes = sizeBytes,
+            url = storage.presignedGetUrl(storage.submissionsBucket, fileKey),
+        )
+    }
+
+    suspend fun removeDraftAttachment(assignmentId: Long, attachmentId: Long): String? = dbQuery {
+        val (_, homework) = assignmentAndHomework(assignmentId)
+        val draft = SubmissionDrafts.selectAll()
+            .where { SubmissionDrafts.assignmentId eq assignmentId }.singleOrNull()
+            ?: return@dbQuery null
+        if (!draft[SubmissionDrafts.timed] &&
+            homework[Homeworks.dueDate]?.let { !now().isBefore(it) } == true
+        ) {
+            throw HomeworkActionException(HomeworkActionError.DEADLINE_PASSED, "Срок сдачи задания истёк")
+        }
+        if (draft[SubmissionDrafts.expiresAt]?.let { !now().isBefore(it) } == true) {
+            throw HomeworkActionException(HomeworkActionError.TIMER_EXPIRED, "Время выполнения истекло")
+        }
+        val row = SubmissionAttachments.selectAll().where {
+            (SubmissionAttachments.id eq attachmentId) and
+                (SubmissionAttachments.assignmentId eq assignmentId) and
+                SubmissionAttachments.submissionId.isNull()
+        }.singleOrNull() ?: return@dbQuery null
+        val key = row[SubmissionAttachments.fileKey]
+        SubmissionAttachments.deleteWhere { SubmissionAttachments.id eq attachmentId }
+        key
+    }
+
+    /**
+     * Фоновая серверная отправка гарантирует завершение пробника даже при
+     * закрытом браузере. Удаление черновика используется как атомарный claim,
+     * поэтому несколько инстансов приложения не создадут две попытки.
+     */
+    suspend fun finalizeExpiredDrafts(): Int = dbQuery {
+        val currentTime = now()
+        val expired = SubmissionDrafts.selectAll().where {
+            SubmissionDrafts.expiresAt.isNotNull() and
+                (SubmissionDrafts.expiresAt lessEq currentTime)
+        }.toList()
+        var finalized = 0
+        expired.forEach { draft ->
+            val claimed = SubmissionDrafts.deleteWhere { SubmissionDrafts.id eq draft[SubmissionDrafts.id] }
+            if (claimed == 0) return@forEach
+            val assignmentId = draft[SubmissionDrafts.assignmentId].value
+            val (_, homework) = assignmentAndHomework(assignmentId)
+            val revision = draft[SubmissionDrafts.homeworkRevision]
+            val questions = HomeworkQuestions.selectAll().where {
+                (HomeworkQuestions.homeworkId eq homework[Homeworks.id].value) and
+                    (HomeworkQuestions.revision eq revision)
+            }.orderBy(HomeworkQuestions.position).associateBy { it[HomeworkQuestions.id].value }
+            val submissionId = createSubmission(
+                assignmentId = assignmentId,
+                answers = parseAnswers(draft[SubmissionDrafts.answersJson]),
+                comment = draft[SubmissionDrafts.studentComment],
+                questions = questions,
+                fileKey = null,
+                contentType = null,
+                sizeBytes = null,
+            )
+            SubmissionAttachments.update({
+                (SubmissionAttachments.assignmentId eq assignmentId) and SubmissionAttachments.submissionId.isNull()
+            }) {
+                it[SubmissionAttachments.submissionId] = EntityID(submissionId, Submissions)
+            }
+            finalized++
+        }
+        finalized
     }
 
     // ---------- Отправка решения с автопроверкой ----------
 
-    /**
-     * Сохраняет ответы и выполняет автопроверку закрытых вопросов.
-     * SINGLE_CHOICE — сравнение индекса варианта, TEXT_AUTO — сравнение
-     * нормализованных строк, TEXT_OPEN — остаётся куратору (isCorrect = null).
-     */
     suspend fun submitAnswers(
         assignmentId: Long,
         answers: List<AnswerRequest>,
@@ -303,129 +711,180 @@ class HomeworkService(private val storage: StorageService) {
         fileKey: String? = null,
         contentType: String? = null,
         sizeBytes: Long? = null,
-    ): SubmissionDetailsDto? {
-        val now = LocalDateTime.now()
-        return dbQuery {
-            val assignment = HomeworkAssignments.selectAll()
-                .where { HomeworkAssignments.id eq assignmentId }.singleOrNull()
-                ?: return@dbQuery null
-            val homeworkId = assignment[HomeworkAssignments.homeworkId].value
+    ): SubmissionDetailsDto {
+        val submissionId = dbQuery {
+            val (_, homework) = assignmentAndHomework(assignmentId)
+            val draft = SubmissionDrafts.selectAll()
+                .where { SubmissionDrafts.assignmentId eq assignmentId }.singleOrNull()
+            val currentTime = now()
+            val revision = draft?.get(SubmissionDrafts.homeworkRevision) ?: homework[Homeworks.revision]
+            if (homework[Homeworks.durationMinutes] != null && draft == null) {
+                val justFinalized = Submissions.selectAll()
+                    .where { Submissions.assignmentId eq assignmentId }
+                    .orderBy(Submissions.id, SortOrder.DESC)
+                    .limit(1)
+                    .singleOrNull()
+                if (justFinalized != null && justFinalized[Submissions.submittedAt].isAfter(currentTime.minusMinutes(2))) {
+                    return@dbQuery justFinalized[Submissions.id].value
+                }
+                throw HomeworkActionException(
+                    HomeworkActionError.ATTEMPT_NOT_STARTED,
+                    "Сначала начните выполнение задания",
+                )
+            }
+
+            val expired = draft?.get(SubmissionDrafts.expiresAt)?.let { !currentTime.isBefore(it) } == true
+            if (draft != null && !draft[SubmissionDrafts.timed] &&
+                homework[Homeworks.dueDate]?.let { !currentTime.isBefore(it) } == true
+            ) {
+                throw HomeworkActionException(HomeworkActionError.DEADLINE_PASSED, "Срок сдачи задания истёк")
+            }
+            val effectiveAnswers = if (expired) parseAnswers(draft!![SubmissionDrafts.answersJson]) else answers
+            val effectiveComment = if (expired) draft!![SubmissionDrafts.studentComment] else comment
+            if (draft == null) validateCanStart(assignmentId, homework)
+
             val questions = HomeworkQuestions.selectAll()
-                .where { HomeworkQuestions.homeworkId eq homeworkId }
+                .where {
+                    (HomeworkQuestions.homeworkId eq homework[Homeworks.id].value) and
+                        (HomeworkQuestions.revision eq revision)
+                }
                 .orderBy(HomeworkQuestions.position)
                 .associateBy { it[HomeworkQuestions.id].value }
-
-            val answerByQuestion = answers.associateBy { it.questionId }
-            var autoScore = 0
-            var autoMax = 0
-
-            data class Checked(
-                val questionId: Long,
-                val answer: String,
-                val isCorrect: Boolean?,
-                val score: Int,
+            validateAnswerPayload(
+                homeworkId = homework[Homeworks.id].value,
+                revision = revision,
+                answers = effectiveAnswers,
+                comment = effectiveComment,
             )
-
-            val checked = questions.values.map { q ->
-                val qId = q[HomeworkQuestions.id].value
-                val given = answerByQuestion[qId]?.answer.orEmpty()
-                val points = q[HomeworkQuestions.points]
-                when (q[HomeworkQuestions.type]) {
-                    QuestionType.SINGLE_CHOICE, QuestionType.TEXT_AUTO -> {
-                        autoMax += points
-                        val correct = answersMatch(given, q[HomeworkQuestions.correctAnswer]) && given.isNotBlank()
-                        if (correct) autoScore += points
-                        Checked(qId, given, correct, if (correct) points else 0)
-                    }
-                    QuestionType.MULTIPLE_CHOICE -> {
-                        autoMax += points
-                        val correct = multipleChoiceMatch(given, q[HomeworkQuestions.correctAnswer]) && given.isNotBlank()
-                        if (correct) autoScore += points
-                        Checked(qId, given, correct, if (correct) points else 0)
-                    }
-                    QuestionType.TEXT_OPEN -> Checked(qId, given, null, 0)
-                }
-            }
-
-            val submissionId = Submissions.insertAndGetId {
-                it[this.assignmentId] = assignmentId
-                it[this.fileKey] = fileKey
-                it[this.contentType] = contentType
-                it[this.sizeBytes] = sizeBytes
-                it[studentComment] = comment
-                it[status] = SubmissionStatus.SUBMITTED
-                it[this.autoScore] = autoScore
-                it[autoMaxScore] = autoMax
-                it[submittedAt] = now
-            }.value
-
-            checked.forEach { c ->
-                SubmissionAnswers.insert {
-                    it[this.submissionId] = submissionId
-                    it[questionId] = c.questionId
-                    it[answer] = c.answer
-                    it[isCorrect] = c.isCorrect
-                    it[score] = c.score
-                }
-            }
-
-            val dto = SubmissionDto(
-                id = submissionId,
+            val newSubmissionId = createSubmission(
                 assignmentId = assignmentId,
-                status = SubmissionStatus.SUBMITTED.name,
-                autoScore = autoScore,
-                autoMaxScore = autoMax,
-                grade = null,
-                studentComment = comment,
-                curatorComment = "",
-                submittedAt = now.format(dateFormat),
-                gradedAt = null,
-                hasFile = fileKey != null,
+                answers = effectiveAnswers,
+                comment = effectiveComment,
+                questions = questions,
+                fileKey = fileKey,
+                contentType = contentType,
+                sizeBytes = sizeBytes,
             )
-            SubmissionDetailsDto(dto, answerResults(submissionId, questions, includeCorrect = false))
+            SubmissionAttachments.update({
+                (SubmissionAttachments.assignmentId eq assignmentId) and SubmissionAttachments.submissionId.isNull()
+            }) {
+                it[submissionId] = EntityID(newSubmissionId, Submissions)
+            }
+            SubmissionDrafts.deleteWhere { SubmissionDrafts.assignmentId eq assignmentId }
+            newSubmissionId
+        }
+        return submissionDetails(submissionId, includeCorrect = false)!!
+    }
+
+    private fun validateAnswerPayload(
+        homeworkId: Long,
+        revision: Int,
+        answers: List<AnswerRequest>,
+        comment: String,
+    ) {
+        if (comment.length > MAX_COMMENT_LENGTH || answers.any { it.answer.length > MAX_ANSWER_LENGTH }) {
+            throw HomeworkActionException(
+                HomeworkActionError.INVALID_PAYLOAD,
+                "Ответ или комментарий превышает допустимую длину",
+            )
+        }
+        if (answers.map { it.questionId }.distinct().size != answers.size) {
+            throw HomeworkActionException(HomeworkActionError.INVALID_PAYLOAD, "Вопрос не должен повторяться в ответах")
+        }
+        val questionIds = HomeworkQuestions.selectAll().where {
+            (HomeworkQuestions.homeworkId eq homeworkId) and (HomeworkQuestions.revision eq revision)
+        }.map { it[HomeworkQuestions.id].value }.toSet()
+        if (answers.any { it.questionId !in questionIds }) {
+            throw HomeworkActionException(HomeworkActionError.INVALID_PAYLOAD, "Ответ содержит неизвестный вопрос")
         }
     }
 
-    private fun normalize(s: String): String = s.trim().lowercase().replace(Regex("\\s+"), " ")
+    private data class CheckedAnswer(
+        val questionId: Long,
+        val answer: String,
+        val isCorrect: Boolean?,
+        val score: Int,
+    )
 
-    /**
-     * Проверяет совпадение для вопросов с множественным выбором (MULTIPLE_CHOICE).
-     * Оба ответа должны быть строками с индексами через запятую (например: "0,2,3").
-     * Сравнивает как множества — порядок не имеет значения.
-     */
-    private fun multipleChoiceMatch(given: String, correct: String): Boolean {
-        val givenSet = given.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-        val correctSet = correct.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    private fun createSubmission(
+        assignmentId: Long,
+        answers: List<AnswerRequest>,
+        comment: String,
+        questions: Map<Long, ResultRow>,
+        fileKey: String?,
+        contentType: String?,
+        sizeBytes: Long?,
+    ): Long {
+        val answerByQuestion = answers.associateBy { it.questionId }
+        var autoScore = 0
+        var autoMax = 0
+        val checked = questions.values.map { question ->
+            val questionId = question[HomeworkQuestions.id].value
+            val given = answerByQuestion[questionId]?.answer.orEmpty()
+            val points = question[HomeworkQuestions.points]
+            when (question[HomeworkQuestions.type]) {
+                QuestionType.SINGLE_CHOICE, QuestionType.TEXT_AUTO -> {
+                    autoMax += points
+                    val correct = answersMatch(given, question[HomeworkQuestions.correctAnswer]) && given.isNotBlank()
+                    if (correct) autoScore += points
+                    CheckedAnswer(questionId, given, correct, if (correct) points else 0)
+                }
+                QuestionType.MULTIPLE_CHOICE -> {
+                    autoMax += points
+                    val correct = multipleChoiceMatch(given, question[HomeworkQuestions.correctAnswer]) && given.isNotBlank()
+                    if (correct) autoScore += points
+                    CheckedAnswer(questionId, given, correct, if (correct) points else 0)
+                }
+                QuestionType.TEXT_OPEN -> CheckedAnswer(questionId, given, null, 0)
+            }
+        }
+        val submittedAt = now()
+        val submissionId = Submissions.insertAndGetId {
+            it[this.assignmentId] = assignmentId
+            it[this.fileKey] = fileKey
+            it[this.contentType] = contentType
+            it[this.sizeBytes] = sizeBytes
+            it[studentComment] = comment
+            it[status] = SubmissionStatus.SUBMITTED
+            it[this.autoScore] = autoScore
+            it[autoMaxScore] = autoMax
+            it[this.submittedAt] = submittedAt
+        }.value
+        checked.forEach { answer ->
+            SubmissionAnswers.insert {
+                it[this.submissionId] = submissionId
+                it[questionId] = answer.questionId
+                it[this.answer] = answer.answer
+                it[isCorrect] = answer.isCorrect
+                it[score] = answer.score
+            }
+        }
+        return submissionId
+    }
+
+    internal fun normalizeAnswer(value: String): String =
+        value.trim().lowercase().replace(Regex("\\s+"), " ")
+
+    internal fun multipleChoiceMatch(given: String, correct: String): Boolean {
+        val givenSet = given.split(",").map(String::trim).filter(String::isNotEmpty).toSet()
+        val correctSet = correct.split(",").map(String::trim).filter(String::isNotEmpty).toSet()
         return givenSet == correctSet
     }
 
-    /**
-     * Проверяет равенство двух ответов с учётом наборов чисел.
-     * Если оба ответа содержат только числа (целые или дробные), разделённые запятыми,
-     * точками с запятой, пробелами или тире, они сравниваются как множества.
-     * Иначе выполняется обычное нормализованное сравнение.
-     */
-    private fun answersMatch(given: String, correct: String): Boolean {
-        val normalizedGiven = normalize(given)
-        val normalizedCorrect = normalize(correct)
-        
-        // Регулярное выражение для извлечения чисел (целых и дробных)
+    internal fun answersMatch(given: String, correct: String): Boolean {
+        val normalizedGiven = normalizeAnswer(given)
+        val normalizedCorrect = normalizeAnswer(correct)
         val numberRegex = Regex("-?\\d+(?:[.,]\\d+)?")
-        
-        val givenNumbers = numberRegex.findAll(normalizedGiven).map { it.value.replace(',', '.') }.toSet()
-        val correctNumbers = numberRegex.findAll(normalizedCorrect).map { it.value.replace(',', '.') }.toSet()
-        
-        // Если оба содержат хотя бы одно число и количество чисел совпадает с количеством слов после разделения
-        val givenTokens = normalizedGiven.split(Regex("[,;\\s-]+")).filter { it.isNotEmpty() }
-        val correctTokens = normalizedCorrect.split(Regex("[,;\\s-]+")).filter { it.isNotEmpty() }
-        
-        if (givenNumbers.isNotEmpty() && correctNumbers.isNotEmpty() && 
-            givenNumbers.size == givenTokens.size && correctNumbers.size == correctTokens.size) {
-            // Оба ответа являются наборами чисел
-            return givenNumbers == correctNumbers
+        fun numericSet(value: String): Set<String>? {
+            val matches = numberRegex.findAll(value).toList()
+            if (matches.isEmpty()) return null
+            val remainder = numberRegex.replace(value, "").replace(Regex("[,;\\s–—-]+"), "")
+            if (remainder.isNotEmpty()) return null
+            return matches.map { it.value.replace(',', '.') }.toSet()
         }
-        
-        // Обычное сравнение
+        val givenNumbers = numericSet(normalizedGiven)
+        val correctNumbers = numericSet(normalizedCorrect)
+        if (givenNumbers != null && correctNumbers != null) return givenNumbers == correctNumbers
         return normalizedGiven == normalizedCorrect
     }
 
@@ -433,47 +892,82 @@ class HomeworkService(private val storage: StorageService) {
         submissionId: Long,
         questions: Map<Long, ResultRow>,
         includeCorrect: Boolean,
-    ): List<AnswerResultDto> =
-        SubmissionAnswers.selectAll()
-            .where { SubmissionAnswers.submissionId eq submissionId }
-            .mapNotNull { row ->
-                val q = questions[row[SubmissionAnswers.questionId].value] ?: return@mapNotNull null
-                AnswerResultDto(
-                    questionId = row[SubmissionAnswers.questionId].value,
-                    questionText = q[HomeworkQuestions.text],
-                    questionType = q[HomeworkQuestions.type].name,
-                    answer = row[SubmissionAnswers.answer],
-                    isCorrect = row[SubmissionAnswers.isCorrect],
-                    score = row[SubmissionAnswers.score],
-                    maxPoints = q[HomeworkQuestions.points],
-                    correctAnswer = if (includeCorrect) q[HomeworkQuestions.correctAnswer] else null,
-                    curatorScore = row[SubmissionAnswers.curatorScore],
-                    curatorComment = row[SubmissionAnswers.curatorComment],
-                )
-            }
-            .sortedBy { r -> questions[r.questionId]?.get(HomeworkQuestions.position) ?: 0 }
+    ): List<AnswerResultDto> = SubmissionAnswers.selectAll()
+        .where { SubmissionAnswers.submissionId eq submissionId }
+        .mapNotNull { row ->
+            val question = questions[row[SubmissionAnswers.questionId].value] ?: return@mapNotNull null
+            AnswerResultDto(
+                questionId = row[SubmissionAnswers.questionId].value,
+                questionText = question[HomeworkQuestions.text],
+                questionType = question[HomeworkQuestions.type].name,
+                answer = row[SubmissionAnswers.answer],
+                isCorrect = row[SubmissionAnswers.isCorrect],
+                score = row[SubmissionAnswers.score],
+                maxPoints = question[HomeworkQuestions.points],
+                correctAnswer = if (includeCorrect) question[HomeworkQuestions.correctAnswer] else null,
+                curatorScore = row[SubmissionAnswers.curatorScore],
+                curatorComment = row[SubmissionAnswers.curatorComment],
+            )
+        }
+        .sortedBy { questions[it.questionId]?.get(HomeworkQuestions.position) ?: 0 }
 
-    /** Детали решения: ответы + результаты автопроверки. Эталоны — только для куратора. */
-    suspend fun submissionDetails(submissionId: Long, includeCorrect: Boolean): SubmissionDetailsDto? = dbQuery {
-        val submission = Submissions.selectAll()
-            .where { Submissions.id eq submissionId }.singleOrNull() ?: return@dbQuery null
-        val assignment = HomeworkAssignments.selectAll()
-            .where { HomeworkAssignments.id eq submission[Submissions.assignmentId].value }
-            .singleOrNull() ?: return@dbQuery null
-        val questions = HomeworkQuestions.selectAll()
-            .where { HomeworkQuestions.homeworkId eq assignment[HomeworkAssignments.homeworkId].value }
-            .associateBy { it[HomeworkQuestions.id].value }
-        SubmissionDetailsDto(
-            submission = toSubmissionDto(submission),
-            answers = answerResults(submissionId, questions, includeCorrect),
+    suspend fun submissionDetails(submissionId: Long, includeCorrect: Boolean): SubmissionDetailsDto? {
+        val core = dbQuery {
+            val submission = Submissions.selectAll().where { Submissions.id eq submissionId }.singleOrNull()
+                ?: return@dbQuery null
+            val assignment = HomeworkAssignments.selectAll()
+                .where { HomeworkAssignments.id eq submission[Submissions.assignmentId].value }.singleOrNull()
+                ?: return@dbQuery null
+            val questions = HomeworkQuestions.selectAll()
+                .where { HomeworkQuestions.homeworkId eq assignment[HomeworkAssignments.homeworkId].value }
+                .associateBy { it[HomeworkQuestions.id].value }
+            toSubmissionDto(submission) to answerResults(submissionId, questions, includeCorrect)
+        } ?: return null
+        val attachments = attachmentDtos(attachmentData(submissionId = submissionId))
+        return SubmissionDetailsDto(
+            submission = core.first.copy(hasFile = core.first.hasFile || attachments.isNotEmpty()),
+            answers = core.second,
+            attachments = attachments,
         )
     }
 
     suspend fun submissionsOfAssignment(assignmentId: Long): List<SubmissionDto> = dbQuery {
-        Submissions.selectAll()
-            .where { Submissions.assignmentId eq assignmentId }
-            .orderBy(Submissions.id)
-            .map(::toSubmissionDto)
+        val withAttachments = SubmissionAttachments.selectAll()
+            .where { SubmissionAttachments.assignmentId eq assignmentId }
+            .mapNotNull { it[SubmissionAttachments.submissionId]?.value }.toSet()
+        Submissions.selectAll().where { Submissions.assignmentId eq assignmentId }.orderBy(Submissions.id)
+            .map { toSubmissionDto(it, it[Submissions.id].value in withAttachments) }
+    }
+
+    private suspend fun attachmentData(
+        assignmentId: Long? = null,
+        submissionId: Long? = null,
+    ): List<AttachmentData> = dbQuery {
+        val condition = when {
+            submissionId != null -> SubmissionAttachments.submissionId eq submissionId
+            assignmentId != null -> (SubmissionAttachments.assignmentId eq assignmentId) and
+                SubmissionAttachments.submissionId.isNull()
+            else -> Op.FALSE
+        }
+        SubmissionAttachments.selectAll().where { condition }.orderBy(SubmissionAttachments.id).map {
+            AttachmentData(
+                id = it[SubmissionAttachments.id].value,
+                originalName = it[SubmissionAttachments.originalName],
+                contentType = it[SubmissionAttachments.contentType],
+                sizeBytes = it[SubmissionAttachments.sizeBytes],
+                fileKey = it[SubmissionAttachments.fileKey],
+            )
+        }
+    }
+
+    private suspend fun attachmentDtos(data: List<AttachmentData>): List<AttachmentDto> = data.map {
+        AttachmentDto(
+            id = it.id,
+            originalName = it.originalName,
+            contentType = it.contentType,
+            sizeBytes = it.sizeBytes,
+            url = storage.presignedGetUrl(storage.submissionsBucket, it.fileKey),
+        )
     }
 
     suspend fun submissionAssignmentId(submissionId: Long): Long? = dbQuery {
@@ -482,83 +976,67 @@ class HomeworkService(private val storage: StorageService) {
     }
 
     suspend fun submissionFileKey(submissionId: Long): Pair<Long, String>? = dbQuery {
-        Submissions.selectAll().where { Submissions.id eq submissionId }.singleOrNull()
-            ?.let { row ->
-                row[Submissions.fileKey]?.let { key -> row[Submissions.assignmentId].value to key }
-            }
+        Submissions.selectAll().where { Submissions.id eq submissionId }.singleOrNull()?.let { row ->
+            row[Submissions.fileKey]?.let { key -> row[Submissions.assignmentId].value to key }
+        }
     }
 
-    /** Куратор: смена статуса, итоговая оценка, комментарий, оценки по вопросам. */
     suspend fun review(submissionId: Long, curatorId: Long, req: ReviewRequest): Boolean {
         val newStatus = SubmissionStatus.valueOf(req.status.uppercase())
         return dbQuery {
-            val submission = Submissions.selectAll()
-                .where { Submissions.id eq submissionId }.singleOrNull() ?: return@dbQuery false
+            val submission = Submissions.selectAll().where { Submissions.id eq submissionId }.singleOrNull()
+                ?: return@dbQuery false
             val assignment = HomeworkAssignments.selectAll()
-                .where { HomeworkAssignments.id eq submission[Submissions.assignmentId].value }
-                .singleOrNull() ?: return@dbQuery false
+                .where { HomeworkAssignments.id eq submission[Submissions.assignmentId].value }.singleOrNull()
+                ?: return@dbQuery false
             if (assignment[HomeworkAssignments.curatorId].value != curatorId) return@dbQuery false
 
-            // Получить максимальные баллы для вопросов
             val questionPoints = HomeworkQuestions.selectAll()
                 .where { HomeworkQuestions.id inList req.questionReviews.map { it.questionId } }
                 .associate { it[HomeworkQuestions.id].value to it[HomeworkQuestions.points] }
-
-            // Валидация и обновление оценок по открытым вопросам
-            req.questionReviews.forEach { qr ->
-                val maxPoints = questionPoints[qr.questionId] ?: return@dbQuery false
-                // Проверка: баллы куратора не могут превышать максимум вопроса
-                if (qr.curatorScore != null && (qr.curatorScore < 0 || qr.curatorScore > maxPoints)) {
-                    return@dbQuery false
-                }
-                
+            req.questionReviews.forEach { review ->
+                val maxPoints = questionPoints[review.questionId] ?: return@dbQuery false
+                if (review.curatorScore != null && review.curatorScore !in 0..maxPoints) return@dbQuery false
                 SubmissionAnswers.update({
                     (SubmissionAnswers.submissionId eq submissionId) and
-                            (SubmissionAnswers.questionId eq qr.questionId)
+                        (SubmissionAnswers.questionId eq review.questionId)
                 }) {
-                    it[curatorScore] = qr.curatorScore
-                    it[curatorComment] = qr.curatorComment
+                    it[curatorScore] = review.curatorScore
+                    it[curatorComment] = review.curatorComment
                 }
             }
-
-            // Обновить статус и общую оценку
             Submissions.update({ Submissions.id eq submissionId }) {
                 it[status] = newStatus
-                req.grade?.let { g -> it[grade] = g }
-                req.comment?.let { c -> it[curatorComment] = c }
-                if (newStatus == SubmissionStatus.GRADED) it[gradedAt] = LocalDateTime.now()
+                req.grade?.let { grade -> it[Submissions.grade] = grade }
+                req.comment?.let { comment -> it[curatorComment] = comment }
+                if (newStatus == SubmissionStatus.GRADED) it[gradedAt] = now()
             } > 0
         }
     }
 
     suspend fun deleteHomework(homeworkId: Long): Boolean = dbQuery {
-        // Получить все назначения для этого домашнего задания
-        val assignmentIds = HomeworkAssignments
-            .selectAll()
+        val assignmentIds = HomeworkAssignments.selectAll()
             .where { HomeworkAssignments.homeworkId eq homeworkId }
             .map { it[HomeworkAssignments.id].value }
-        
-        // Удалить ответы на вопросы для всех сабмитов этих назначений
         if (assignmentIds.isNotEmpty()) {
-            val submissionIds = Submissions
-                .selectAll()
+            val submissionIds = Submissions.selectAll()
                 .where { Submissions.assignmentId inList assignmentIds }
                 .map { it[Submissions.id].value }
-            
+            SubmissionAttachments.deleteWhere { assignmentId inList assignmentIds }
+            SubmissionDrafts.deleteWhere { assignmentId inList assignmentIds }
             if (submissionIds.isNotEmpty()) {
                 SubmissionAnswers.deleteWhere { submissionId inList submissionIds }
-                // Удалить сабмиты
                 Submissions.deleteWhere { assignmentId inList assignmentIds }
             }
-            
-            // Удалить назначения
             HomeworkAssignments.deleteWhere { HomeworkAssignments.homeworkId eq homeworkId }
         }
-        
-        // Удалить вопросы
         HomeworkQuestions.deleteWhere { HomeworkQuestions.homeworkId eq homeworkId }
-        
-        // Удалить само домашнее задание
         Homeworks.deleteWhere { Homeworks.id eq homeworkId } > 0
+    }
+
+    companion object {
+        const val MAX_ATTACHMENTS = 5L
+        const val MAX_COMMENT_LENGTH = 5_000
+        const val MAX_ANSWER_LENGTH = 20_000
     }
 }

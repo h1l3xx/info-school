@@ -1,68 +1,258 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api } from "../../api";
-import { HomeworkDetails, Submission, SubmissionDetails } from "../../types";
+import { ApiError, api, apiUpload } from "../../api";
+import { Attachment, AttemptState, DraftSaved, HomeworkDetails, Submission, SubmissionDetails } from "../../types";
 import { Empty, ErrorAlert, StatusBadge, formatDate } from "../../components/ui";
 import QuestionAttachment from "../../components/QuestionAttachment";
+import AttachmentGallery from "../../components/AttachmentGallery";
+import { StoredDraft, formatRemaining, localDraftKey, readLocalDraft, secondsUntil, shouldRestoreLocalDraft, validateSolutionImage } from "../../utils/studentAttempt";
 
-/** Прохождение теста и просмотр результатов предыдущих попыток. */
+function displayAnswer(type: string, answer: string): string {
+  if (type === "SINGLE_CHOICE") return `вариант №${Number(answer) + 1}`;
+  if (type === "MULTIPLE_CHOICE") {
+    return `варианты №${answer.split(",").map((value) => Number(value.trim()) + 1).join(", ")}`;
+  }
+  return answer;
+}
+
+/** Прохождение теста, серверный черновик, таймер и история попыток. */
 export default function StudentTest() {
-  const { id } = useParams();
+  const { id = "" } = useParams();
   const [homework, setHomework] = useState<HomeworkDetails | null>(null);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
+  const [attempt, setAttempt] = useState<AttemptState | null>(null);
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [comment, setComment] = useState("");
   const [result, setResult] = useState<SubmissionDetails | null>(null);
   const [viewing, setViewing] = useState<SubmissionDetails | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const autoSubmitStarted = useRef(false);
+  const saveVersion = useRef(0);
+  const deadlineMillis = useRef<number | null>(null);
 
-  async function load() {
+  const applyAttempt = useCallback((state: AttemptState, hw: HomeworkDetails) => {
+    const serverAnswers = Object.fromEntries(state.answers.map((answer) => [answer.questionId, answer.answer]));
+    const local = readLocalDraft(localStorage, id, hw.revision);
+    const useLocal = (state.remainingSeconds == null || state.remainingSeconds > 0)
+      && shouldRestoreLocalDraft(local, state.updatedAt);
+    setAttempt(state);
+    setAnswers(useLocal ? local.answers : serverAnswers);
+    setComment(useLocal ? local.comment : state.comment);
+    setRemainingSeconds(state.remainingSeconds);
+    deadlineMillis.current = state.remainingSeconds == null ? null : Date.now() + state.remainingSeconds * 1000;
+    saveVersion.current = state.saveVersion;
+    autoSubmitStarted.current = false;
+  }, [id]);
+
+  const load = useCallback(async () => {
+    setLoading(true);
     try {
-      const [hw, subs] = await Promise.all([
+      const [hw, subs, existingDraft] = await Promise.all([
         api<HomeworkDetails>(`/api/student/assignments/${id}/homework`),
         api<Submission[]>(`/api/student/assignments/${id}/submissions`),
+        api<AttemptState | undefined>(`/api/student/assignments/${id}/draft`),
       ]);
       setHomework(hw);
       setSubmissions(subs);
+      const pending = subs.some((submission) => submission.status === "SUBMITTED" || submission.status === "IN_REVIEW");
+      let activeDraft = existingDraft;
+      if (!activeDraft && hw.durationMinutes == null && !pending) {
+        activeDraft = await api<AttemptState>(`/api/student/assignments/${id}/attempt/start`, { method: "POST" });
+      }
+      if (activeDraft) applyAttempt(activeDraft, hw);
+      else {
+        setAttempt(null);
+        setRemainingSeconds(null);
+        deadlineMillis.current = null;
+      }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Ошибка");
+      setError(e instanceof Error ? e.message : "Ошибка загрузки");
+    } finally {
+      setLoading(false);
     }
-  }
+  }, [id, applyAttempt]);
 
   useEffect(() => {
-    load();
-  }, [id]);
+    void load();
+  }, [load]);
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    if (!homework) return;
-    setError(null);
-    setBusy(true);
+  const answerPayload = useCallback(() => (
+    homework?.questions.map((question) => ({
+      questionId: question.id,
+      answer: answers[question.id] ?? "",
+    })) ?? []
+  ), [homework, answers]);
+
+  // Мгновенная локальная страховка + отложенное серверное автосохранение.
+  useEffect(() => {
+    if (!attempt || !homework) return;
+    const local: StoredDraft = {
+      revision: homework.revision,
+      answers,
+      comment,
+      savedAt: new Date().toISOString(),
+    };
+    let localSaved = true;
     try {
-      const res = await api<SubmissionDetails>(`/api/student/assignments/${id}/submissions`, {
-        method: "POST",
-        body: {
-          comment,
-          answers: homework.questions.map((q) => ({
-            questionId: q.id,
-            answer: answers[q.id] ?? "",
-          })),
-        },
-      });
-      setResult(res);
-      setAnswers({});
-      setComment("");
-      load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Ошибка отправки");
+      localStorage.setItem(localDraftKey(id, homework.revision), JSON.stringify(local));
+    } catch {
+      localSaved = false;
+    }
+    setSaveState("saving");
+    setSaveError(null);
+    const delay = deadlineMillis.current != null && secondsUntil(deadlineMillis.current, Date.now()) <= 10 ? 0 : 700;
+    const timeout = window.setTimeout(async () => {
+      const requestVersion = saveVersion.current + 1;
+      saveVersion.current = requestVersion;
+      try {
+        const saved = await api<DraftSaved>(`/api/student/assignments/${id}/draft`, {
+          method: "PUT",
+          body: { revision: homework.revision, saveVersion: requestVersion, answers: answerPayload(), comment },
+        });
+        setAttempt((current) => current ? {
+          ...current,
+          updatedAt: saved.updatedAt,
+          saveVersion: Math.max(current.saveVersion, saved.saveVersion),
+        } : current);
+        if (saved.saveVersion === saveVersion.current) setSaveState("saved");
+      } catch {
+        if (requestVersion === saveVersion.current) {
+          setSaveState("error");
+          setSaveError(localSaved
+            ? "Нет связи — локальная копия сохранена в браузере"
+            : "Не удалось сохранить черновик. Проверьте соединение и свободное место в браузере");
+        }
+      }
+    }, delay);
+    return () => window.clearTimeout(timeout);
+  }, [answers, comment, attempt?.assignmentId, homework, id, answerPayload]);
+
+  useEffect(() => {
+    if (deadlineMillis.current == null) return;
+    const interval = window.setInterval(() => {
+      const deadline = deadlineMillis.current;
+      setRemainingSeconds(deadline == null ? null : secondsUntil(deadline, Date.now()));
+    }, 250);
+    return () => window.clearInterval(interval);
+  }, [attempt?.assignmentId]);
+
+  async function beginTimedAttempt() {
+    if (!homework) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const state = await api<AttemptState>(`/api/student/assignments/${id}/attempt/start`, { method: "POST" });
+      applyAttempt(state, homework);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось начать работу");
     } finally {
       setBusy(false);
     }
   }
 
-  async function viewSubmission(submissionId: number) {
+  const sendSubmission = useCallback(async () => {
+    if (!homework || busy) return;
     setError(null);
+    setBusy(true);
+    try {
+      // Flush the latest keystroke before submitting. A lower-version debounce
+      // request arriving later cannot overwrite this snapshot on the server.
+      if (attempt && (deadlineMillis.current == null || secondsUntil(deadlineMillis.current, Date.now()) > 0)) {
+        const requestVersion = ++saveVersion.current;
+        try {
+          await api<DraftSaved>(`/api/student/assignments/${id}/draft`, {
+            method: "PUT",
+            body: { revision: homework.revision, saveVersion: requestVersion, answers: answerPayload(), comment },
+          });
+        } catch {
+          // Submission still gets the current form if time remains; after expiry
+          // the server deliberately uses only the last saved draft.
+        }
+      }
+      const response = await api<SubmissionDetails>(`/api/student/assignments/${id}/submissions`, {
+        method: "POST",
+        body: { comment, answers: answerPayload() },
+      });
+      localStorage.removeItem(localDraftKey(id, homework.revision));
+      setResult(response);
+      setViewing(null);
+      setAttempt(null);
+      setAnswers({});
+      setComment("");
+      setRemainingSeconds(null);
+      deadlineMillis.current = null;
+      await load();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        // The background worker may already have submitted the expired attempt.
+        // Refreshing shows that result instead of leaving an unusable form.
+        await load();
+      }
+      setError(e instanceof Error ? e.message : "Ошибка отправки");
+    } finally {
+      setBusy(false);
+    }
+  }, [homework, busy, id, comment, answerPayload, load, attempt]);
+
+  useEffect(() => {
+    if (remainingSeconds !== 0 || !attempt || autoSubmitStarted.current) return;
+    autoSubmitStarted.current = true;
+    void sendSubmission();
+  }, [remainingSeconds, attempt, sendSubmission]);
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    void sendSubmission();
+  }
+
+  async function uploadAttachments(files: FileList | null) {
+    if (!files || !attempt) return;
+    const available = 5 - attempt.attachments.length;
+    const selected = Array.from(files).slice(0, available);
+    if (selected.length === 0) {
+      setError("Можно прикрепить не более 5 изображений");
+      return;
+    }
+    setUploading(true);
+    setError(null);
+    try {
+      for (const file of selected) {
+        const validationError = validateSolutionImage(file);
+        if (validationError) throw new Error(validationError);
+        const form = new FormData();
+        form.append("file", file);
+        const attachment = await apiUpload<Attachment>(`/api/student/assignments/${id}/attachments`, form);
+        setAttempt((current) => current ? {
+          ...current,
+          attachments: [...current.attachments, attachment],
+        } : current);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Ошибка загрузки изображения");
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function removeAttachment(attachmentId: number) {
+    try {
+      await api(`/api/student/assignments/${id}/attachments/${attachmentId}`, { method: "DELETE" });
+      setAttempt((current) => current ? {
+        ...current,
+        attachments: current.attachments.filter((attachment) => attachment.id !== attachmentId),
+      } : current);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Ошибка удаления изображения");
+    }
+  }
+
+  async function viewSubmission(submissionId: number) {
     try {
       setViewing(await api<SubmissionDetails>(`/api/student/submissions/${submissionId}`));
       setResult(null);
@@ -71,13 +261,13 @@ export default function StudentTest() {
     }
   }
 
+  if (loading && !homework) return <div className="muted">Загрузка…</div>;
   if (error && !homework) return <><h1>Задание</h1><ErrorAlert message={error} /></>;
-  if (!homework) return <div className="muted">Загрузка…</div>;
+  if (!homework) return null;
 
   const shown = result ?? viewing;
-  // Проверка: есть ли непроверенная попытка
   const hasPendingSubmission = submissions.some(
-    (s) => s.status === "SUBMITTED" || s.status === "IN_REVIEW"
+    (submission) => submission.status === "SUBMITTED" || submission.status === "IN_REVIEW",
   );
 
   return (
@@ -86,195 +276,139 @@ export default function StudentTest() {
       <h1>{homework.title}</h1>
       {homework.description && <p className="muted">{homework.description}</p>}
       {homework.dueDate && <p className="muted">Срок сдачи: {formatDate(homework.dueDate)}</p>}
+      {homework.durationMinutes && !attempt && <p className="muted">Время на попытку: {homework.durationMinutes} мин.</p>}
       <ErrorAlert message={error} />
 
       {shown ? (
         <>
           <div className="card">
             <div className="toolbar" style={{ marginBottom: 8 }}>
-              <strong>
-                Результат автопроверки: {shown.submission.autoScore} / {shown.submission.autoMaxScore} баллов
-              </strong>
+              <strong>Результат автопроверки: {shown.submission.autoScore} / {shown.submission.autoMaxScore} баллов</strong>
               <StatusBadge status={shown.submission.status} />
             </div>
-            {shown.submission.grade != null && (
-              <div>Итоговая оценка куратора: <strong>{shown.submission.grade}</strong></div>
-            )}
-            {shown.submission.curatorComment && (
-              <div className="muted">Комментарий куратора: {shown.submission.curatorComment}</div>
-            )}
-            {shown.answers.some((a) => a.isCorrect === null) && shown.submission.grade == null && (
-              <div className="muted" style={{ marginTop: 6 }}>
-                Открытые вопросы проверит куратор — итоговая оценка появится после проверки.
-              </div>
-            )}
+            {shown.submission.grade != null && <div>Итоговая оценка: <strong>{shown.submission.grade}</strong></div>}
+            {shown.submission.curatorComment && <div className="muted">Комментарий куратора: {shown.submission.curatorComment}</div>}
+            <AttachmentGallery attachments={shown.attachments} />
           </div>
-
-          {shown.answers.map((a, i) => (
-            <div
-              key={a.questionId}
-              className={`question ${a.isCorrect === true ? "correct" : a.isCorrect === false ? "incorrect" : "pending"}`}
-            >
+          {shown.answers.map((answer, index) => (
+            <div key={answer.questionId} className={`question ${answer.isCorrect === true ? "correct" : answer.isCorrect === false ? "incorrect" : "pending"}`}>
               <div className="q-head">
-                <span className="q-text">{i + 1}. {a.questionText}</span>
-                {a.isCorrect === true && <span className="badge green">Верно · {a.score}/{a.maxPoints}</span>}
-                {a.isCorrect === false && <span className="badge red">Неверно · 0/{a.maxPoints}</span>}
-                {a.isCorrect === null && a.curatorScore == null && <span className="badge gray">Проверит куратор</span>}
-                {a.isCorrect === null && a.curatorScore != null && (
-                  <span className={`badge ${a.curatorScore > 0 ? "green" : "gray"}`}>
-                    {a.curatorScore > 0 ? "Верно" : "Проверено"} · {a.curatorScore}/{a.maxPoints}
-                  </span>
-                )}
+                <span className="q-text">{index + 1}. {answer.questionText}</span>
+                {answer.isCorrect === true && <span className="badge green">Верно · {answer.score}/{answer.maxPoints}</span>}
+                {answer.isCorrect === false && <span className="badge red">Неверно · 0/{answer.maxPoints}</span>}
+                {answer.isCorrect === null && <span className="badge gray">{answer.curatorScore == null ? "Проверит куратор" : `${answer.curatorScore}/${answer.maxPoints}`}</span>}
               </div>
-              <div style={{ marginBottom: 8 }}>
-                Ваш ответ: {
-                  a.answer 
-                    ? a.questionType === "SINGLE_CHOICE" 
-                      ? `вариант №${Number(a.answer) + 1}`
-                      : a.questionType === "MULTIPLE_CHOICE"
-                      ? `варианты №${a.answer.split(",").map(idx => Number(idx.trim()) + 1).join(", ")}`
-                      : a.answer
-                    : <span className="muted">— нет ответа —</span>
-                }
-              </div>
-              {a.curatorComment && (
-                <div style={{ padding: "10px 12px", background: "var(--surface-2)", borderRadius: "8px", fontSize: "13px" }}>
-                  <strong>Комментарий куратора:</strong> {a.curatorComment}
-                </div>
-              )}
+              <div>Ваш ответ: {answer.answer ? displayAnswer(answer.questionType, answer.answer) : <span className="muted">— нет ответа —</span>}</div>
+              {answer.curatorComment && <div className="muted">Комментарий: {answer.curatorComment}</div>}
             </div>
           ))}
-
-          <button className="secondary" onClick={() => { setResult(null); setViewing(null); }} style={{ minWidth: "145px" }}>
-            {result ? "Пройти ещё раз" : "Назад к тесту"}
+          <button className="secondary" onClick={() => { setResult(null); setViewing(null); }}>
+            Назад к заданию
           </button>
         </>
       ) : (
         <>
-          {/* Список попыток вверху */}
           {submissions.length > 0 && (
             <>
               <h2>Мои попытки</h2>
               <div className="card" style={{ padding: 0 }}>
-                <table>
-                  <thead>
-                    <tr><th>Отправлено</th><th>Автопроверка</th><th>Статус</th><th>Оценка</th><th></th></tr>
-                  </thead>
-                  <tbody>
-                    {submissions.map((s) => (
-                      <tr key={s.id}>
-                        <td>{formatDate(s.submittedAt)}</td>
-                        <td>{s.autoScore}/{s.autoMaxScore}</td>
-                        <td><StatusBadge status={s.status} /></td>
-                        <td>{s.grade ?? "—"}</td>
-                        <td style={{ textAlign: "right" }}>
-                          <button className="secondary small" onClick={() => viewSubmission(s.id)}>
-                            Подробнее
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <div className="table-wrapper">
+                  <table>
+                    <thead><tr><th>Отправлено</th><th>Автопроверка</th><th>Статус</th><th>Оценка</th><th></th></tr></thead>
+                    <tbody>
+                      {submissions.map((submission) => (
+                        <tr key={submission.id}>
+                          <td>{formatDate(submission.submittedAt)}</td>
+                          <td>{submission.autoScore}/{submission.autoMaxScore}</td>
+                          <td><StatusBadge status={submission.status} /></td>
+                          <td>{submission.grade ?? "—"}</td>
+                          <td style={{ textAlign: "right" }}>
+                            <button className="secondary small" onClick={() => viewSubmission(submission.id)}>Подробнее</button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </>
           )}
 
-          {/* Форма теста - скрыта если есть непроверенная попытка */}
           {hasPendingSubmission ? (
-            <div className="card" style={{ textAlign: "center", padding: "32px" }}>
-              <div style={{ fontSize: "16px", marginBottom: 8 }}>
-                У вас есть отправленное решение на проверке
-              </div>
-              <div className="muted">
-                Дождитесь проверки куратором или просмотрите результаты предыдущих попыток выше
-              </div>
+            <div className="card" style={{ textAlign: "center", padding: 32 }}>
+              <div style={{ fontSize: 16, marginBottom: 8 }}>У вас есть отправленное решение на проверке</div>
+              <div className="muted">Дождитесь проверки куратора.</div>
+            </div>
+          ) : !attempt ? (
+            <div className="card" style={{ textAlign: "center", padding: 32 }}>
+              <h2 style={{ marginTop: 0 }}>{homework.durationMinutes ? "Работа с таймером" : "Подготовка формы"}</h2>
+              {homework.durationMinutes && (
+                <p>После начала у вас будет {homework.durationMinutes} минут. Таймер не остановится при закрытии страницы.</p>
+              )}
+              <button onClick={beginTimedAttempt} disabled={busy}>{busy ? "Запуск…" : "Начать работу"}</button>
             </div>
           ) : (
             <>
-              <h2>{submissions.length > 0 ? "Пройти тест ещё раз" : "Тест"}</h2>
+              <div className="card timer-panel">
+                <div>
+                  <strong>{remainingSeconds == null ? "Работа без таймера" : "До автоматической отправки"}</strong>
+                  <div className="muted">
+                    {saveState === "saving" && "Сохраняем…"}
+                    {saveState === "saved" && "Все изменения сохранены"}
+                    {saveState === "error" && saveError}
+                  </div>
+                </div>
+                {remainingSeconds != null && <div className="timer-value">{formatRemaining(remainingSeconds)}</div>}
+              </div>
               <form onSubmit={submit}>
-                {homework.questions.length === 0 ? (
-                  <div className="card"><Empty text="В задании нет вопросов" /></div>
-                ) : (
-                  homework.questions.map((q, i) => (
-                    <div className="question" key={q.id}>
-                      <div className="q-head">
-                        <span className="q-text">{i + 1}. {q.text}</span>
-                        <span className="muted">{q.points} б.</span>
-                      </div>
-                      {q.fileUrl && (
-                        <QuestionAttachment
-                          url={q.fileUrl}
-                          contentType={q.fileContentType}
-                          alt={`Иллюстрация к вопросу ${i + 1}`}
-                        />
-                      )}
-                      {q.type === "SINGLE_CHOICE" ? (
-                        q.options.map((opt, oi) => (
-                          <label
-                            key={oi}
-                            className={`option ${answers[q.id] === String(oi) ? "selected" : ""}`}
-                          >
-                            <input
-                              type="radio"
-                              name={`q-${q.id}`}
-                              checked={answers[q.id] === String(oi)}
-                              onChange={() => setAnswers((a) => ({ ...a, [q.id]: String(oi) }))}
-                            />
-                            {opt}
-                          </label>
-                        ))
-                      ) : q.type === "MULTIPLE_CHOICE" ? (
-                        q.options.map((opt, oi) => {
-                          const selectedIndices = (answers[q.id] || "").split(",").map(s => s.trim()).filter(s => s !== "");
-                          const isChecked = selectedIndices.includes(String(oi));
-                          
-                          return (
-                            <label
-                              key={oi}
-                              className={`option ${isChecked ? "selected" : ""}`}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={isChecked}
-                                onChange={(e) => {
-                                  let indices = selectedIndices.filter(idx => idx !== String(oi));
-                                  if (e.target.checked) {
-                                    indices.push(String(oi));
-                                  }
-                                  indices.sort((a, b) => Number(a) - Number(b));
-                                  setAnswers((a) => ({ ...a, [q.id]: indices.join(",") }));
-                                }}
-                              />
-                              {opt}
-                            </label>
-                          );
-                        })
-                      ) : q.type === "TEXT_AUTO" ? (
-                        <input
-                          placeholder="Краткий ответ"
-                          value={answers[q.id] ?? ""}
-                          onChange={(e) => setAnswers((a) => ({ ...a, [q.id]: e.target.value }))}
-                        />
-                      ) : (
-                        <textarea
-                          rows={4}
-                          placeholder="Развёрнутый ответ (проверит куратор)"
-                          value={answers[q.id] ?? ""}
-                          onChange={(e) => setAnswers((a) => ({ ...a, [q.id]: e.target.value }))}
-                        />
-                      )}
-                    </div>
-                  ))
-                )}
-
+                {homework.questions.length === 0 ? <div className="card"><Empty text="В задании нет вопросов" /></div> : homework.questions.map((question, index) => (
+                  <div className="question" key={question.id}>
+                    <div className="q-head"><span className="q-text">{index + 1}. {question.text}</span><span className="muted">{question.points} б.</span></div>
+                    {question.fileUrl && <QuestionAttachment url={question.fileUrl} contentType={question.fileContentType} alt={`Иллюстрация к вопросу ${index + 1}`} />}
+                    {question.type === "SINGLE_CHOICE" ? question.options.map((option, optionIndex) => (
+                      <label key={optionIndex} className={`option ${answers[question.id] === String(optionIndex) ? "selected" : ""}`}>
+                        <input type="radio" name={`q-${question.id}`} checked={answers[question.id] === String(optionIndex)} onChange={() => setAnswers((current) => ({ ...current, [question.id]: String(optionIndex) }))} />
+                        {option}
+                      </label>
+                    )) : question.type === "MULTIPLE_CHOICE" ? question.options.map((option, optionIndex) => {
+                      const selected = (answers[question.id] || "").split(",").filter(Boolean);
+                      const checked = selected.includes(String(optionIndex));
+                      return (
+                        <label key={optionIndex} className={`option ${checked ? "selected" : ""}`}>
+                          <input type="checkbox" checked={checked} onChange={(event) => {
+                            const next = selected.filter((value) => value !== String(optionIndex));
+                            if (event.target.checked) next.push(String(optionIndex));
+                            next.sort((a, b) => Number(a) - Number(b));
+                            setAnswers((current) => ({ ...current, [question.id]: next.join(",") }));
+                          }} />
+                          {option}
+                        </label>
+                      );
+                    }) : question.type === "TEXT_AUTO" ? (
+                      <input placeholder="Краткий ответ" value={answers[question.id] ?? ""} onChange={(event) => setAnswers((current) => ({ ...current, [question.id]: event.target.value }))} />
+                    ) : (
+                      <textarea rows={4} placeholder="Развёрнутый ответ" value={answers[question.id] ?? ""} onChange={(event) => setAnswers((current) => ({ ...current, [question.id]: event.target.value }))} />
+                    )}
+                  </div>
+                ))}
                 <div className="card">
                   <div className="field">
                     <label>Комментарий к решению (необязательно)</label>
-                    <textarea rows={2} value={comment} onChange={(e) => setComment(e.target.value)} />
+                    <textarea rows={2} value={comment} onChange={(event) => setComment(event.target.value)} />
                   </div>
-                  <button type="submit" disabled={busy || homework.questions.length === 0} style={{ minWidth: "165px" }}>
+                  <div className="field">
+                    <label>Изображения решения (до 5)</label>
+                    <input
+                      type="file"
+                      multiple
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      disabled={uploading || attempt.attachments.length >= 5}
+                      onChange={(event) => { void uploadAttachments(event.target.files); event.currentTarget.value = ""; }}
+                    />
+                    <div className="muted">PNG, JPEG, WebP или GIF до 10 МБ. Файлы загружаются сразу и сохраняются вместе с черновиком.</div>
+                    <AttachmentGallery attachments={attempt.attachments} onRemove={removeAttachment} />
+                  </div>
+                  <button type="submit" disabled={busy || uploading || homework.questions.length === 0}>
                     {busy ? "Отправка…" : "Отправить решение"}
                   </button>
                 </div>

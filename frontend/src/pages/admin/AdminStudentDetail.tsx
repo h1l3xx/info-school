@@ -227,7 +227,7 @@ export default function AdminStudentDetail() {
               <tbody>
                 {detail.recentAssignments.map((a) => (
                   <tr key={a.id}>
-                    <td>{a.homeworkTitle}</td>
+                    <td><span className="muted" style={{ marginRight: 6 }}>№{a.homeworkNumber}</span>{a.homeworkTitle}</td>
                     <td><StatusBadge status={a.status} /></td>
                     <td>{a.grade ?? "—"}</td>
                   </tr>

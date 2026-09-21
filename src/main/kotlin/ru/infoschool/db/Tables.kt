@@ -82,13 +82,25 @@ object Topics : LongIdTable("topics") {
 
 object Homeworks : LongIdTable("homeworks") {
     val courseId = reference("course_id", Courses)
+    /** Понятный пользователю порядковый номер внутри курса. */
+    val number = integer("number").nullable()
     val title = varchar("title", 255)
     val description = text("description")
     val dueDate = datetime("due_date").nullable()
     val topicId = reference("topic_id", Topics).nullable()
     val maxAttempts = integer("max_attempts").nullable()
+    /** Ограничение времени на одну попытку. null — без таймера. */
+    val durationMinutes = integer("duration_minutes").nullable()
+    /** Ревизия меняется при каждом редактировании набора вопросов. */
+    val revision = integer("revision").default(1)
     val createdBy = reference("created_by", Users)
     val createdAt = datetime("created_at")
+    val updatedBy = reference("updated_by", Users).nullable()
+    val updatedAt = datetime("updated_at").nullable()
+
+    init {
+        uniqueIndex("homeworks_course_number_uq", courseId, number)
+    }
 }
 
 object HomeworkQuestions : LongIdTable("homework_questions") {
@@ -103,6 +115,9 @@ object HomeworkQuestions : LongIdTable("homework_questions") {
     /** Эталонный ответ: индекс варианта (SINGLE_CHOICE) или строка (TEXT_AUTO); для TEXT_OPEN пусто. */
     val correctAnswer = text("correct_answer").default("")
     val points = integer("points").default(1)
+    /** Старые ревизии не удаляются: на них ссылаются уже отправленные решения. */
+    val revision = integer("revision").default(1)
+    val active = bool("active").default(true)
     
     /** Прикрепленный файл к вопросу. */
     val fileKey = varchar("file_key", 512).nullable()
@@ -143,6 +158,44 @@ object Submissions : LongIdTable("submissions") {
     val gradedAt = datetime("graded_at").nullable()
 }
 
+/**
+ * Единственный активный черновик по назначению. Он одновременно является
+ * серверным автосохранением и серверным источником времени для пробника.
+ */
+object SubmissionDrafts : LongIdTable("submission_drafts") {
+    val assignmentId = reference("assignment_id", HomeworkAssignments).uniqueIndex()
+    val homeworkRevision = integer("homework_revision")
+    /** Настройка таймера фиксируется в момент старта попытки. */
+    val timed = bool("timed").default(false)
+    val answersJson = text("answers_json").default("[]")
+    val studentComment = text("student_comment").default("")
+    /** Монотонная версия не даёт запоздавшему запросу затереть более новый. */
+    val saveVersion = long("save_version").default(0)
+    val startedAt = datetime("started_at")
+    val expiresAt = datetime("expires_at").nullable()
+    val updatedAt = datetime("updated_at")
+
+    init {
+        index("submission_drafts_expires_at", false, expiresAt)
+    }
+}
+
+/** Несколько изображений, загруженных в текущую или уже отправленную попытку. */
+object SubmissionAttachments : LongIdTable("submission_attachments") {
+    val assignmentId = reference("assignment_id", HomeworkAssignments)
+    val submissionId = reference("submission_id", Submissions).nullable()
+    val fileKey = varchar("file_key", 512)
+    val originalName = varchar("original_name", 255)
+    val contentType = varchar("content_type", 128)
+    val sizeBytes = long("size_bytes")
+    val createdAt = datetime("created_at")
+
+    init {
+        index("submission_attachments_assignment_id", false, assignmentId)
+        index("submission_attachments_submission_id", false, submissionId)
+    }
+}
+
 object SubmissionAnswers : LongIdTable("submission_answers") {
     val submissionId = reference("submission_id", Submissions)
     val questionId = reference("question_id", HomeworkQuestions)
@@ -160,4 +213,3 @@ object SubmissionAnswers : LongIdTable("submission_answers") {
         uniqueIndex(submissionId, questionId)
     }
 }
-

@@ -26,6 +26,7 @@ import ru.infoschool.security.requireRole
 import ru.infoschool.security.userPrincipal
 import ru.infoschool.services.CourseService
 import ru.infoschool.services.HomeworkService
+import ru.infoschool.services.HomeworkActionException
 import ru.infoschool.services.StatsService
 import ru.infoschool.services.UserService
 import ru.infoschool.storage.FileValidation
@@ -234,7 +235,22 @@ fun Route.adminRoutes(
                                 return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Срок сдачи не может быть в прошлом"))
                             }
                         }
+                        if (req.title.isBlank()) {
+                            return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Название не может быть пустым"))
+                        }
+                        if (req.questions.isEmpty()) {
+                            return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Добавьте хотя бы один вопрос"))
+                        }
+                        if (req.maxAttempts != null && req.maxAttempts < 1) {
+                            return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Количество попыток должно быть положительным"))
+                        }
+                        if (req.durationMinutes != null && req.durationMinutes !in 1..1440) {
+                            return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Таймер должен быть от 1 до 1440 минут"))
+                        }
                         for (q in req.questions) {
+                            if (q.text.isBlank() || q.points < 1) {
+                                return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Укажите текст вопроса и положительное число баллов"))
+                            }
                             val type = runCatching { QuestionType.valueOf(q.type.uppercase()) }.getOrNull()
                                 ?: return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Неизвестный тип вопроса: ${q.type}"))
                             if (type == QuestionType.SINGLE_CHOICE) {
@@ -260,6 +276,11 @@ fun Route.adminRoutes(
                             }
                         }
 
+                        multipart.files.values.forEach { file ->
+                            FileValidation.check(file.contentType, file.size, FileValidation.homeworkAttachmentTypes, config.upload.maxLectureSizeMb)
+                                ?.let { return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse(it)) }
+                        }
+
                         // Создаем домашнее задание без файлов
                         val homework = homeworkService.createHomework(req, call.userPrincipal().userId)
 
@@ -281,6 +302,82 @@ fun Route.adminRoutes(
                         }
 
                         call.respond(HttpStatusCode.Created, homework)
+                    } finally {
+                        multipart.close()
+                    }
+                }
+                put("/{id}") {
+                    val id = call.parameters["id"]?.toLongOrNull()
+                        ?: return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id"))
+                    val maxBytes = config.upload.maxLectureSizeMb * 1024 * 1024
+                    val multipart = call.readMultipartWithFiles(maxBytes)
+                    try {
+                        val reqJson = multipart.fields["data"]
+                            ?: return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse("Поле 'data' не передано"))
+                        val req = try {
+                            kotlinx.serialization.json.Json.decodeFromString<HomeworkRequest>(reqJson)
+                        } catch (_: Exception) {
+                            return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный формат данных"))
+                        }
+                        val existing = homeworkService.getHomework(id)
+                            ?: return@put call.respond(HttpStatusCode.NotFound, ErrorResponse("Домашнее задание не найдено"))
+                        if (existing.courseId != req.courseId) {
+                            return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse("Нельзя перенести ДЗ в другой курс"))
+                        }
+                        if (req.title.isBlank() || req.questions.isEmpty()) {
+                            return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse("Укажите название и добавьте хотя бы один вопрос"))
+                        }
+                        if (req.dueDate != null && runCatching { java.time.LocalDateTime.parse(req.dueDate) }.isFailure) {
+                            return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный формат даты"))
+                        }
+                        if (req.maxAttempts != null && req.maxAttempts < 1) {
+                            return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse("Количество попыток должно быть положительным"))
+                        }
+                        if (req.durationMinutes != null && req.durationMinutes !in 1..1440) {
+                            return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse("Таймер должен быть от 1 до 1440 минут"))
+                        }
+                        for (q in req.questions) {
+                            if (q.text.isBlank() || q.points < 1) {
+                                return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse("Укажите текст вопроса и положительное число баллов"))
+                            }
+                            val type = runCatching { QuestionType.valueOf(q.type.uppercase()) }.getOrNull()
+                                ?: return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse("Неизвестный тип вопроса: ${q.type}"))
+                            if ((type == QuestionType.SINGLE_CHOICE || type == QuestionType.MULTIPLE_CHOICE) && q.options.size < 2) {
+                                return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse("У вопроса с выбором должно быть минимум 2 варианта"))
+                            }
+                            if (type == QuestionType.SINGLE_CHOICE && q.correctAnswer.toIntOrNull() !in q.options.indices) {
+                                return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный правильный вариант"))
+                            }
+                            if (type == QuestionType.MULTIPLE_CHOICE) {
+                                val parts = q.correctAnswer.split(",").map { it.trim() }
+                                if (parts.isEmpty() || parts.any { it.toIntOrNull() == null || it.toInt() !in q.options.indices }) {
+                                    return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректные правильные варианты"))
+                                }
+                            }
+                            if (type == QuestionType.TEXT_AUTO && q.correctAnswer.isBlank()) {
+                                return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse("Для автопроверяемого вопроса нужен эталон"))
+                            }
+                        }
+                        multipart.files.values.forEach { file ->
+                            FileValidation.check(file.contentType, file.size, FileValidation.homeworkAttachmentTypes, config.upload.maxLectureSizeMb)
+                                ?.let { return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse(it)) }
+                        }
+
+                        val homework = try {
+                            homeworkService.updateHomework(id, req, call.userPrincipal().userId)
+                        } catch (error: HomeworkActionException) {
+                            return@put call.respond(HttpStatusCode.Conflict, ErrorResponse(error.message))
+                        } ?: return@put call.respond(HttpStatusCode.NotFound, ErrorResponse("Домашнее задание не найдено"))
+                        val questions = homeworkService.homeworkQuestionsFull(id)
+                        questions.forEachIndexed { index, question ->
+                            multipart.files["file_$index"]?.let { file ->
+                                val key = storage.upload(
+                                    storage.homeworksBucket, file.fileName, file.contentType!!, file.stream(), file.size,
+                                )
+                                homeworkService.attachFileToQuestion(question.id, key, file.contentType, file.size)
+                            }
+                        }
+                        call.respond(homework)
                     } finally {
                         multipart.close()
                     }

@@ -1,0 +1,416 @@
+package ru.infoschool.services
+
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.exposed.sql.Database
+import org.jetbrains.exposed.sql.SchemaUtils
+import org.jetbrains.exposed.sql.insertAndGetId
+import org.jetbrains.exposed.sql.transactions.transaction
+import ru.infoschool.db.CourseEnrollments
+import ru.infoschool.db.Courses
+import ru.infoschool.db.HomeworkAssignments
+import ru.infoschool.db.HomeworkQuestions
+import ru.infoschool.db.Homeworks
+import ru.infoschool.db.Lectures
+import ru.infoschool.db.ParentStudents
+import ru.infoschool.db.CuratorStudents
+import ru.infoschool.db.Role
+import ru.infoschool.db.SubmissionAnswers
+import ru.infoschool.db.SubmissionAttachments
+import ru.infoschool.db.SubmissionDrafts
+import ru.infoschool.db.Submissions
+import ru.infoschool.db.Topics
+import ru.infoschool.db.Users
+import ru.infoschool.models.AnswerRequest
+import ru.infoschool.models.HomeworkRequest
+import ru.infoschool.models.QuestionRequest
+import ru.infoschool.models.SaveDraftRequest
+import ru.infoschool.storage.HomeworkStorage
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class HomeworkServiceTest {
+    private lateinit var service: HomeworkService
+    private lateinit var clock: MutableClock
+    private var adminId = 0L
+    private var studentId = 0L
+    private var curatorId = 0L
+    private var courseId = 0L
+
+    @BeforeTest
+    fun setUp() {
+        Database.connect(
+            url = "jdbc:h2:mem:homework-${System.nanoTime()};MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
+            driver = "org.h2.Driver",
+        )
+        transaction {
+            SchemaUtils.create(
+                Users, ParentStudents, CuratorStudents, Courses, CourseEnrollments, Lectures, Topics,
+                Homeworks, HomeworkQuestions, HomeworkAssignments, Submissions, SubmissionAnswers,
+                SubmissionDrafts, SubmissionAttachments,
+            )
+            adminId = createUser("admin@test", Role.ADMIN)
+            studentId = createUser("student@test", Role.STUDENT)
+            curatorId = createUser("curator@test", Role.CURATOR)
+            courseId = Courses.insertAndGetId {
+                it[title] = "Курс"
+                it[description] = ""
+                it[createdBy] = adminId
+                it[createdAt] = LocalDateTime.of(2026, 9, 20, 10, 0)
+            }.value
+        }
+        clock = MutableClock(Instant.parse("2026-09-20T07:00:00Z"))
+        service = HomeworkService(FakeHomeworkStorage(), clock)
+    }
+
+    @Test
+    fun `editing creates immutable question revision for submitted work`() = runBlocking {
+        val homework = service.createHomework(homework(), adminId)
+        val assignmentId = service.assign(homework.id, studentId, curatorId)!!
+        val oldQuestion = service.homeworkQuestionsFull(homework.id).single()
+        val submission = service.submitAnswers(
+            assignmentId,
+            listOf(AnswerRequest(oldQuestion.id, "старый ответ")),
+            "",
+        )
+
+        service.updateHomework(
+            homework.id,
+            homework(questionText = "Исправленный вопрос", correctAnswer = "новый ответ").copy(
+                questions = listOf(
+                    QuestionRequest(
+                        id = oldQuestion.id,
+                        type = "TEXT_AUTO",
+                        text = "Исправленный вопрос",
+                        correctAnswer = "новый ответ",
+                    ),
+                ),
+            ),
+            adminId,
+        )
+
+        val historical = service.submissionDetails(submission.submission.id, includeCorrect = true)!!
+        assertEquals("Исходный вопрос", historical.answers.single().questionText)
+        assertEquals("старый ответ", historical.answers.single().correctAnswer)
+        val current = service.homeworkQuestionsFull(homework.id).single()
+        assertEquals("Исправленный вопрос", current.text)
+        assertTrue(current.id != oldQuestion.id)
+    }
+
+    @Test
+    fun `homework gets stable sequential number inside course`() = runBlocking {
+        val first = service.createHomework(homework(), adminId)
+        val second = service.createHomework(homework(questionText = "Второй"), adminId)
+        assertEquals(1, first.number)
+        assertEquals(2, second.number)
+        assertEquals(listOf(1, 2), service.homeworksOfCourse(courseId).map { it.number })
+    }
+
+    @Test
+    fun `expired timer submits last server draft instead of late client answer`() = runBlocking {
+        val homework = service.createHomework(homework(durationMinutes = 1), adminId)
+        val assignmentId = service.assign(homework.id, studentId, curatorId)!!
+        val question = service.homeworkQuestionsFull(homework.id).single()
+        val attempt = service.startAttempt(assignmentId)
+        assertEquals(60, attempt.remainingSeconds)
+        service.saveDraft(
+            assignmentId,
+            SaveDraftRequest(homework.revision, listOf(AnswerRequest(question.id, "старый ответ"))),
+        )
+        clock.advanceSeconds(61)
+
+        val submission = service.submitAnswers(
+            assignmentId,
+            listOf(AnswerRequest(question.id, "ответ после таймера")),
+            "слишком поздно",
+        )
+
+        assertEquals(1, submission.submission.autoScore)
+        assertEquals("старый ответ", submission.answers.single().answer)
+        assertEquals("", submission.submission.studentComment)
+        assertNull(service.currentAttempt(assignmentId))
+    }
+
+    @Test
+    fun `attempt limit and deadline are enforced on server`() = runBlocking {
+        val limited = service.createHomework(homework(maxAttempts = 1), adminId)
+        val assignmentId = service.assign(limited.id, studentId, curatorId)!!
+        val question = service.homeworkQuestionsFull(limited.id).single()
+        service.submitAnswers(assignmentId, listOf(AnswerRequest(question.id, "старый ответ")), "")
+        val limitError = assertFailsWith<HomeworkActionException> { service.startAttempt(assignmentId) }
+        assertEquals(HomeworkActionError.ATTEMPT_LIMIT, limitError.reason)
+
+        val expired = service.createHomework(
+            homework(dueDate = "2026-09-20T09:59:59"),
+            adminId,
+        )
+        val expiredAssignment = service.assign(expired.id, studentId, curatorId)!!
+        val deadlineError = assertFailsWith<HomeworkActionException> { service.startAttempt(expiredAssignment) }
+        assertEquals(HomeworkActionError.DEADLINE_PASSED, deadlineError.reason)
+    }
+
+    @Test
+    fun `draft attachments are limited and move to submitted attempt`() = runBlocking {
+        val homework = service.createHomework(homework(), adminId)
+        val assignmentId = service.assign(homework.id, studentId, curatorId)!!
+        service.startAttempt(assignmentId)
+        repeat(5) { index ->
+            service.addDraftAttachment(
+                assignmentId,
+                "key-$index",
+                "solution-$index.png",
+                "image/png",
+                100,
+            )
+        }
+        val limitError = assertFailsWith<HomeworkActionException> {
+            service.addDraftAttachment(assignmentId, "six", "six.png", "image/png", 100)
+        }
+        assertEquals(HomeworkActionError.ATTACHMENT_LIMIT, limitError.reason)
+
+        val question = service.homeworkQuestionsFull(homework.id).single()
+        val submission = service.submitAnswers(
+            assignmentId,
+            listOf(AnswerRequest(question.id, "старый ответ")),
+            "",
+        )
+        assertEquals(5, submission.attachments.size)
+        assertTrue(submission.submission.hasFile)
+    }
+
+    @Test
+    fun `server finalizes expired draft without browser`() = runBlocking {
+        val homework = service.createHomework(homework(durationMinutes = 1), adminId)
+        val assignmentId = service.assign(homework.id, studentId, curatorId)!!
+        val question = service.homeworkQuestionsFull(homework.id).single()
+        service.startAttempt(assignmentId)
+        service.saveDraft(
+            assignmentId,
+            SaveDraftRequest(homework.revision, listOf(AnswerRequest(question.id, "старый ответ")), "авто"),
+        )
+        clock.advanceSeconds(61)
+
+        assertEquals(1, service.finalizeExpiredDrafts())
+        assertEquals(0, service.finalizeExpiredDrafts())
+        val submission = service.submissionsOfAssignment(assignmentId).single()
+        assertEquals(1, submission.autoScore)
+        assertEquals("авто", submission.studentComment)
+        assertNull(service.currentAttempt(assignmentId))
+    }
+
+    @Test
+    fun `ordinary due date blocks late work without creating a blank submission`() = runBlocking {
+        val homework = service.createHomework(homework(dueDate = "2026-09-20T10:01:00"), adminId)
+        val assignmentId = service.assign(homework.id, studentId, curatorId)!!
+        val question = service.homeworkQuestionsFull(homework.id).single()
+        val attempt = service.startAttempt(assignmentId)
+        assertNull(attempt.expiresAt)
+        service.saveDraft(assignmentId, SaveDraftRequest(homework.revision, listOf(AnswerRequest(question.id, "ответ"))))
+        clock.advanceSeconds(61)
+
+        assertEquals(0, service.finalizeExpiredDrafts())
+        assertTrue(service.submissionsOfAssignment(assignmentId).isEmpty())
+        val saveError = assertFailsWith<HomeworkActionException> {
+            service.saveDraft(assignmentId, SaveDraftRequest(homework.revision, listOf(AnswerRequest(question.id, "новый"))))
+        }
+        assertEquals(HomeworkActionError.DEADLINE_PASSED, saveError.reason)
+        val submitError = assertFailsWith<HomeworkActionException> {
+            service.submitAnswers(assignmentId, listOf(AnswerRequest(question.id, "ответ")), "")
+        }
+        assertEquals(HomeworkActionError.DEADLINE_PASSED, submitError.reason)
+        assertEquals("ответ", service.currentAttempt(assignmentId)?.answers?.single()?.answer)
+    }
+
+    @Test
+    fun `editing timer does not change rules of an already started attempt`() = runBlocking {
+        val timedHomework = service.createHomework(homework(durationMinutes = 1), adminId)
+        val timedAssignment = service.assign(timedHomework.id, studentId, curatorId)!!
+        service.startAttempt(timedAssignment)
+        service.updateHomework(timedHomework.id, homework(durationMinutes = null), adminId)
+
+        val ordinaryHomework = service.createHomework(homework(dueDate = "2026-09-20T10:01:00"), adminId)
+        val ordinaryAssignment = service.assign(ordinaryHomework.id, studentId, curatorId)!!
+        service.startAttempt(ordinaryAssignment)
+        service.updateHomework(ordinaryHomework.id, homework(durationMinutes = 1, dueDate = "2026-09-20T10:01:00"), adminId)
+        clock.advanceSeconds(61)
+
+        assertEquals(1, service.finalizeExpiredDrafts())
+        assertEquals(1, service.submissionsOfAssignment(timedAssignment).size)
+        assertTrue(service.submissionsOfAssignment(ordinaryAssignment).isEmpty())
+        val error = assertFailsWith<HomeworkActionException> {
+            service.submitAnswers(ordinaryAssignment, emptyList(), "")
+        }
+        assertEquals(HomeworkActionError.DEADLINE_PASSED, error.reason)
+    }
+
+    @Test
+    fun `editing preserves in-progress attempt on its original revision`() = runBlocking {
+        val homework = service.createHomework(homework(), adminId)
+        val assignmentId = service.assign(homework.id, studentId, curatorId)!!
+        service.startAttempt(assignmentId)
+        service.updateHomework(homework.id, homework(questionText = "Новая версия"), adminId)
+        val attempt = service.currentAttempt(assignmentId)!!
+        assertEquals(1, attempt.homeworkRevision)
+        assertEquals("Исходный вопрос", service.homeworkDetails(homework.id, attempt.homeworkRevision)!!.questions.single().text)
+        assertEquals("Новая версия", service.homeworkDetails(homework.id)!!.questions.single().text)
+    }
+
+    @Test
+    fun `stale administrator edit cannot overwrite newer revision`() = runBlocking {
+        val homework = service.createHomework(homework(), adminId)
+        service.updateHomework(homework.id, homework(questionText = "Новая версия").copy(expectedRevision = 1), adminId)
+
+        val error = assertFailsWith<HomeworkActionException> {
+            service.updateHomework(homework.id, homework(questionText = "Устаревшая форма").copy(expectedRevision = 1), adminId)
+        }
+        assertEquals(HomeworkActionError.REVISION_CONFLICT, error.reason)
+        assertEquals("Новая версия", service.homeworkQuestionsFull(homework.id).single().text)
+        assertEquals(2, service.getHomework(homework.id)?.revision)
+    }
+
+    @Test
+    fun `expired attempt cannot change its attachments`() = runBlocking {
+        val homework = service.createHomework(homework(durationMinutes = 1), adminId)
+        val assignmentId = service.assign(homework.id, studentId, curatorId)!!
+        service.startAttempt(assignmentId)
+        val attachment = service.addDraftAttachment(assignmentId, "key", "solution.png", "image/png", 100)
+        clock.advanceSeconds(61)
+
+        val removeError = assertFailsWith<HomeworkActionException> {
+            service.removeDraftAttachment(assignmentId, attachment.id)
+        }
+        assertEquals(HomeworkActionError.TIMER_EXPIRED, removeError.reason)
+        val addError = assertFailsWith<HomeworkActionException> {
+            service.addDraftAttachment(assignmentId, "another", "another.png", "image/png", 100)
+        }
+        assertEquals(HomeworkActionError.TIMER_EXPIRED, addError.reason)
+        assertEquals(1, service.finalizeExpiredDrafts())
+        assertEquals(1, service.submissionDetails(service.submissionsOfAssignment(assignmentId).single().id, false)?.attachments?.size)
+    }
+
+    @Test
+    fun `answer comparison handles case whitespace numbers and multiple choice`() {
+        assertTrue(service.answersMatch("  ТеСт   ответ ", "тест ответ"))
+        assertTrue(service.answersMatch("1; 2,5", "2.5 1"))
+        assertTrue(service.multipleChoiceMatch("3,1", "1,3"))
+    }
+
+    @Test
+    fun `draft rejects unknown duplicate and oversized answers`() = runBlocking {
+        val homework = service.createHomework(homework(), adminId)
+        val assignmentId = service.assign(homework.id, studentId, curatorId)!!
+        val question = service.homeworkQuestionsFull(homework.id).single()
+        service.startAttempt(assignmentId)
+
+        val unknown = assertFailsWith<HomeworkActionException> {
+            service.saveDraft(
+                assignmentId,
+                SaveDraftRequest(homework.revision, listOf(AnswerRequest(999_999, "x"))),
+            )
+        }
+        assertEquals(HomeworkActionError.INVALID_PAYLOAD, unknown.reason)
+        val duplicate = assertFailsWith<HomeworkActionException> {
+            service.saveDraft(
+                assignmentId,
+                SaveDraftRequest(
+                    homework.revision,
+                    listOf(AnswerRequest(question.id, "x"), AnswerRequest(question.id, "y")),
+                ),
+            )
+        }
+        assertEquals(HomeworkActionError.INVALID_PAYLOAD, duplicate.reason)
+        val oversized = assertFailsWith<HomeworkActionException> {
+            service.saveDraft(
+                assignmentId,
+                SaveDraftRequest(
+                    homework.revision,
+                    listOf(AnswerRequest(question.id, "x".repeat(HomeworkService.MAX_ANSWER_LENGTH + 1))),
+                ),
+            )
+        }
+        assertEquals(HomeworkActionError.INVALID_PAYLOAD, oversized.reason)
+    }
+
+    @Test
+    fun `late autosave request cannot overwrite newer draft`() = runBlocking {
+        val homework = service.createHomework(homework(), adminId)
+        val assignmentId = service.assign(homework.id, studentId, curatorId)!!
+        val question = service.homeworkQuestionsFull(homework.id).single()
+        service.startAttempt(assignmentId)
+        service.saveDraft(
+            assignmentId,
+            SaveDraftRequest(
+                revision = homework.revision,
+                answers = listOf(AnswerRequest(question.id, "новый")),
+                saveVersion = 2,
+            ),
+        )
+        service.saveDraft(
+            assignmentId,
+            SaveDraftRequest(
+                revision = homework.revision,
+                answers = listOf(AnswerRequest(question.id, "старый")),
+                saveVersion = 1,
+            ),
+        )
+        val attempt = service.currentAttempt(assignmentId)!!
+        assertEquals(2, attempt.saveVersion)
+        assertEquals("новый", attempt.answers.single().answer)
+    }
+
+    private fun homework(
+        questionText: String = "Исходный вопрос",
+        correctAnswer: String = "старый ответ",
+        durationMinutes: Int? = null,
+        maxAttempts: Int? = null,
+        dueDate: String? = null,
+    ) = HomeworkRequest(
+        courseId = courseId,
+        title = "ДЗ",
+        description = "",
+        dueDate = dueDate,
+        maxAttempts = maxAttempts,
+        durationMinutes = durationMinutes,
+        questions = listOf(
+            QuestionRequest(
+                type = "TEXT_AUTO",
+                text = questionText,
+                correctAnswer = correctAnswer,
+            ),
+        ),
+    )
+
+    private fun createUser(email: String, role: Role): Long = Users.insertAndGetId {
+        it[Users.email] = email
+        it[passwordHash] = "hash"
+        it[fullName] = email
+        it[Users.role] = role
+        it[active] = true
+        it[createdAt] = LocalDateTime.of(2026, 9, 20, 10, 0)
+    }.value
+}
+
+private class MutableClock(
+    private var current: Instant,
+    private val currentZone: ZoneId = ZoneId.of("Europe/Moscow"),
+) : Clock() {
+    override fun getZone(): ZoneId = currentZone
+    override fun withZone(zone: ZoneId): Clock = MutableClock(current, zone)
+    override fun instant(): Instant = current
+    fun advanceSeconds(seconds: Long) {
+        current = current.plusSeconds(seconds)
+    }
+}
+
+private class FakeHomeworkStorage : HomeworkStorage {
+    override val submissionsBucket = "submissions"
+    override val homeworksBucket = "homeworks"
+    override suspend fun presignedGetUrl(bucket: String, key: String): String = "https://files.test/$bucket/$key"
+}

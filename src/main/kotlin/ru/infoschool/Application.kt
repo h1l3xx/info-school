@@ -26,6 +26,9 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import kotlinx.serialization.json.Json
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import org.slf4j.LoggerFactory
 import ru.infoschool.config.AppConfig
 import ru.infoschool.db.DatabaseFactory
@@ -72,6 +75,15 @@ fun Application.module() {
     val statisticsService = StatisticsService(topicService)
     val homeworkService = HomeworkService(storage)
     val statsService = StatsService()
+
+    // Таймер пробника авторитетен на сервере и срабатывает даже при закрытой вкладке.
+    val expiredDraftJob = launch {
+        while (isActive) {
+            delay(15_000)
+            runCatching { homeworkService.finalizeExpiredDrafts() }
+                .onFailure { log.error("Не удалось завершить просроченные попытки", it) }
+        }
+    }
 
     runCatching {
         kotlinx.coroutines.runBlocking { userService.seedAdmin(config.adminSeed.email, config.adminSeed.password) }
@@ -162,6 +174,7 @@ fun Application.module() {
     }
 
     monitor.subscribe(io.ktor.server.application.ApplicationStopped) {
+        expiredDraftJob.cancel()
         redis.close()
     }
 }

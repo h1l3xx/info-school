@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../../api";
 import { SubmissionDetails } from "../../types";
 import { ErrorAlert, StatusBadge, formatDate } from "../../components/ui";
+import AttachmentGallery from "../../components/AttachmentGallery";
 
 interface QuestionReview {
   questionId: number;
@@ -116,6 +117,12 @@ export default function CuratorSubmission() {
         </div>
         <div className="muted">Отправлено: {formatDate(s.submittedAt)}</div>
         {s.studentComment && <div className="muted">Комментарий ученика: {s.studentComment}</div>}
+        {details.attachments.length > 0 && (
+          <>
+            <div style={{ marginTop: 12 }}><strong>Прикреплённые изображения</strong></div>
+            <AttachmentGallery attachments={details.attachments} />
+          </>
+        )}
       </div>
 
       {details.answers.map((a, i) => {
