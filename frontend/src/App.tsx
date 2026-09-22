@@ -129,6 +129,9 @@ function Nav() {
             <NavLink to="/admin/users" onClick={closeMenu}>{icon.users} Пользователи</NavLink>
             <NavLink to="/admin/topics" onClick={closeMenu}>{icon.tag} Темы ДЗ</NavLink>
             <NavLink to="/admin/stats" onClick={closeMenu}>{icon.chart} Статистика</NavLink>
+            <a href="/grafana/d/egepolis-infra/" target="_blank" rel="noopener noreferrer" onClick={closeMenu}>
+              {icon.chart} Мониторинг
+            </a>
           </>
         )}
         {user.role === "CURATOR" && (

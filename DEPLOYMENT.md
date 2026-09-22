@@ -112,18 +112,20 @@ sudo ss -lntup | grep -E ':(22|80|443)\\b'
 
 ## Мониторинг
 
-Создайте DNS A-запись `grafana.<DOMAIN>` на IP этого сервера. Добавьте отдельный
-сильный `GRAFANA_ADMIN_PASSWORD` в `.env.production` (логин `admin`) до первого
-запуска Grafana. Из корня репозитория:
+Добавьте отдельный сильный `GRAFANA_ADMIN_PASSWORD` в `.env.production`
+(логин `admin`) до первого запуска Grafana. Из корня репозитория:
 
 ```bash
 docker compose --env-file .env.production -f docker-compose.prod.yml up -d \
   prometheus grafana node-exporter postgres-exporter redis-exporter blackbox-exporter
-docker compose --env-file .env.production -f docker-compose.prod.yml up -d caddy
+docker compose --env-file .env.production -f docker-compose.prod.yml build nginx
+docker compose --env-file .env.production -f docker-compose.prod.yml up -d --no-deps nginx
 ```
 
-Откройте `https://grafana.<DOMAIN>/d/egepolis-infra/` — дашборд создаётся
-автоматически. Prometheus и экспортёры доступны только внутри Docker-сети;
+В админском меню появится кнопка «Мониторинг», открывающая
+`https://<DOMAIN>/grafana/d/egepolis-infra/` в новой вкладке. Grafana требует
+отдельного входа; доступ к прямому URL не определяется ролью в учебной платформе.
+Дашборд создаётся автоматически. Prometheus и экспортёры доступны только внутри Docker-сети;
 метрики Ktor на `/metrics` также не проксируются Nginx. Данные Prometheus
 хранятся не более 14 дней и 8 ГБ. Том Grafana хранит пользователей и настройки.
 

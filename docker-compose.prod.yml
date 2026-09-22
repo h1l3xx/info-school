@@ -125,7 +125,8 @@ services:
     image: grafana/grafana:13.2.2
     restart: unless-stopped
     environment:
-      GF_SERVER_ROOT_URL: https://grafana.${DOMAIN:?DOMAIN is required}/
+      GF_SERVER_ROOT_URL: https://${DOMAIN:?DOMAIN is required}/grafana/
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD is required}
       GF_SECURITY_COOKIE_SECURE: "true"
