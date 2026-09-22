@@ -109,3 +109,28 @@ sudo ss -lntup | grep -E ':(22|80|443)\\b'
 
 Если сертификат не выпускается, сначала проверьте DNS, firewall провайдера и
 отсутствие Apache/Nginx на хосте, уже занимающего порты 80/443.
+
+## Мониторинг
+
+Создайте DNS A-запись `grafana.<DOMAIN>` на IP этого сервера. Добавьте отдельный
+сильный `GRAFANA_ADMIN_PASSWORD` в `.env.production` (логин `admin`) до первого
+запуска Grafana. Из корня репозитория:
+
+```bash
+docker compose --env-file .env.production -f docker-compose.prod.yml up -d \
+  prometheus grafana node-exporter cadvisor postgres-exporter redis-exporter blackbox-exporter
+docker compose --env-file .env.production -f docker-compose.prod.yml up -d caddy
+```
+
+Откройте `https://grafana.<DOMAIN>/d/egepolis-infra/` — дашборд создаётся
+автоматически. Prometheus и экспортёры доступны только внутри Docker-сети;
+метрики Ktor на `/metrics` также не проксируются Nginx. Данные Prometheus
+хранятся не более 14 дней и 8 ГБ. Том Grafana хранит пользователей и настройки.
+
+Проверка источников данных:
+
+```bash
+docker compose --env-file .env.production -f docker-compose.prod.yml exec -T prometheus \
+  promtool check config /etc/prometheus/prometheus.yml
+docker compose --env-file .env.production -f docker-compose.prod.yml ps
+```

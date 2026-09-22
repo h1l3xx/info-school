@@ -22,6 +22,7 @@ import io.ktor.server.plugins.PayloadTooLargeException
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.path
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
@@ -92,6 +93,7 @@ fun Application.module() {
     // ---------- Плагины ----------
     install(DefaultHeaders)
     install(CallLogging)
+    val metricsRegistry = configureMonitoring()
     install(XForwardedHeaders) // реальный IP клиента приходит от Nginx
     install(ContentNegotiation) {
         json(Json {
@@ -156,6 +158,10 @@ fun Application.module() {
 
     // ---------- Маршруты ----------
     routing {
+        // Only reachable on the internal Docker network: Nginx does not proxy /metrics.
+        get("/metrics") {
+            call.respondText(metricsRegistry.scrape())
+        }
         get("/health") {
             call.respond(mapOf("status" to "ok"))
         }
