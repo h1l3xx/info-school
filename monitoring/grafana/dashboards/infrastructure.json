@@ -1,7 +1,7 @@
 {
   "uid": "egepolis-infra",
   "title": "Egepolis · Инфраструктура",
-  "description": "Доступность и задержка сайта, HTTP/JVM, ресурсы сервера и контейнеров, PostgreSQL и Redis.",
+  "description": "Доступность и задержка сайта, HTTP/JVM, ресурсы сервера, PostgreSQL и Redis.",
   "tags": ["infrastructure", "production"],
   "timezone": "browser",
   "schemaVersion": 41,
@@ -57,16 +57,16 @@
       "fieldConfig": {"defaults": {"unit": "reqps", "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 15, "showPoints": "never"}}, "overrides": []}
     },
     {
-      "id": 7, "title": "Ресурсы контейнеров · CPU", "type": "timeseries", "gridPos": {"x": 0, "y": 12, "w": 12, "h": 8},
+      "id": 7, "title": "CPU сервера · по ядрам", "type": "timeseries", "gridPos": {"x": 0, "y": 12, "w": 12, "h": 8},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
-      "targets": [{"refId": "A", "expr": "sum by (name) (rate(container_cpu_usage_seconds_total{job=\"cadvisor\",image!=\"\",name!=\"\"}[5m]))", "legendFormat": "{{name}}"}],
-      "fieldConfig": {"defaults": {"unit": "cores", "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never"}}, "overrides": []}
+      "targets": [{"refId": "A", "expr": "100 * (1 - rate(node_cpu_seconds_total{job=\"node\",mode=\"idle\"}[5m]))", "legendFormat": "CPU {{cpu}}"}],
+      "fieldConfig": {"defaults": {"unit": "percent", "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never"}}, "overrides": []}
     },
     {
-      "id": 8, "title": "Ресурсы контейнеров · память", "type": "timeseries", "gridPos": {"x": 12, "y": 12, "w": 12, "h": 8},
+      "id": 8, "title": "Диск сервера · чтение / запись", "type": "timeseries", "gridPos": {"x": 12, "y": 12, "w": 12, "h": 8},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
-      "targets": [{"refId": "A", "expr": "sum by (name) (container_memory_working_set_bytes{job=\"cadvisor\",image!=\"\",name!=\"\"})", "legendFormat": "{{name}}"}],
-      "fieldConfig": {"defaults": {"unit": "bytes", "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never"}}, "overrides": []}
+      "targets": [{"refId": "A", "expr": "sum(rate(node_disk_read_bytes_total{job=\"node\",device!~\"loop.*|ram.*\"}[5m]))", "legendFormat": "чтение"}, {"refId": "B", "expr": "sum(rate(node_disk_written_bytes_total{job=\"node\",device!~\"loop.*|ram.*\"}[5m]))", "legendFormat": "запись"}],
+      "fieldConfig": {"defaults": {"unit": "Bps", "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never"}}, "overrides": []}
     },
     {
       "id": 9, "title": "Диск сервера · занято", "type": "timeseries", "gridPos": {"x": 0, "y": 20, "w": 8, "h": 7},
@@ -95,7 +95,7 @@
     {
       "id": 13, "title": "Состояние компонентов", "type": "timeseries", "gridPos": {"x": 8, "y": 27, "w": 16, "h": 7},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
-      "targets": [{"refId": "A", "expr": "up{job=~\"backend|node|cadvisor|postgres|redis|prometheus\"}", "legendFormat": "{{job}}"}],
+      "targets": [{"refId": "A", "expr": "up{job=~\"backend|node|postgres|redis|prometheus\"}", "legendFormat": "{{job}}"}],
       "fieldConfig": {"defaults": {"min": 0, "max": 1, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 0}}, "overrides": []}
     }
   ]

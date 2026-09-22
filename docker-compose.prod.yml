@@ -159,22 +159,6 @@ services:
       - /:/host/root:ro,rslave
     read_only: true
 
-  cadvisor:
-    image: ghcr.io/google/cadvisor:v0.60.6
-    restart: unless-stopped
-    privileged: true
-    devices:
-      - /dev/kmsg:/dev/kmsg
-    volumes:
-      - /:/rootfs:ro
-      - /var/run:/var/run:ro
-      - /sys:/sys:ro
-      - /var/lib/docker:/var/lib/docker:ro
-      - /dev/disk:/dev/disk:ro
-    command:
-      - --docker_only=true
-      - --housekeeping_interval=30s
-
   postgres-exporter:
     image: quay.io/prometheuscommunity/postgres-exporter:v0.20.1
     restart: unless-stopped

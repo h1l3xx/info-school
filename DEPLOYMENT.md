@@ -118,7 +118,7 @@ sudo ss -lntup | grep -E ':(22|80|443)\\b'
 
 ```bash
 docker compose --env-file .env.production -f docker-compose.prod.yml up -d \
-  prometheus grafana node-exporter cadvisor postgres-exporter redis-exporter blackbox-exporter
+  prometheus grafana node-exporter postgres-exporter redis-exporter blackbox-exporter
 docker compose --env-file .env.production -f docker-compose.prod.yml up -d caddy
 ```
 
