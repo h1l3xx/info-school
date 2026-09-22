@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { formatRemaining, localDraftKey, readLocalDraft, secondsUntil, shouldRestoreLocalDraft, validateSolutionImage } from "./studentAttempt";
+import { MAX_SOLUTION_IMAGES_PER_QUESTION, attachmentsForQuestion, formatRemaining, localDraftKey, readLocalDraft, secondsUntil, shouldRestoreLocalDraft, validateSolutionImage } from "./studentAttempt";
+import type { Attachment } from "../types";
 
 describe("student attempt helpers", () => {
   it("formats timer and clamps negative values", () => {
@@ -42,5 +43,13 @@ describe("student attempt helpers", () => {
     expect(validateSolutionImage({ name: "answer.webp", type: "image/webp", size: 1024 })).toBeNull();
     expect(validateSolutionImage({ name: "answer.svg", type: "image/svg+xml", size: 1024 })).toContain("не поддерживается");
     expect(validateSolutionImage({ name: "huge.png", type: "image/png", size: 11 * 1024 * 1024 })).toContain("10 МБ");
+    expect(validateSolutionImage({ name: "empty.png", type: "image/png", size: 0 })).toContain("пустой");
+  });
+
+  it("keeps attachment counts separate for every question", () => {
+    const attachments = [1, 1, 2].map((questionId, id) => ({ id, questionId } as Attachment));
+    expect(attachmentsForQuestion(attachments, 1)).toHaveLength(2);
+    expect(attachmentsForQuestion(attachments, 2)).toHaveLength(1);
+    expect(MAX_SOLUTION_IMAGES_PER_QUESTION).toBe(5);
   });
 });

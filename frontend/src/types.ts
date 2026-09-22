@@ -122,6 +122,7 @@ export interface SubmissionDetails {
 
 export interface Attachment {
   id: number;
+  questionId: number | null;
   originalName: string;
   contentType: string;
   sizeBytes: number;

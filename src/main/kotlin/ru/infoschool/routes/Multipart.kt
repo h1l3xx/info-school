@@ -95,10 +95,13 @@ private fun Throwable.normalizeMultipartLimitException(maxSizeBytes: Long): Thro
 }
 
 /** Читает multipart-запрос: один файл + текстовые поля. Размер ограничивается вызывающей стороной. */
-suspend fun RoutingCall.readMultipart(maxSizeBytes: Long): MultipartResult {
+suspend fun RoutingCall.readMultipart(
+    maxSizeBytes: Long,
+    maxRequestBytes: Long = maxSizeBytes,
+): MultipartResult {
     var file: UploadedFile? = null
     val fields = mutableMapOf<String, String>()
-    val multipart = receiveMultipart(formFieldLimit = maxSizeBytes)
+    val multipart = receiveMultipart(formFieldLimit = maxRequestBytes)
     try {
         multipart.forEachPart { part ->
             try {

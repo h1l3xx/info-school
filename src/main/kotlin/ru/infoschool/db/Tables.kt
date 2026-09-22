@@ -184,6 +184,8 @@ object SubmissionDrafts : LongIdTable("submission_drafts") {
 object SubmissionAttachments : LongIdTable("submission_attachments") {
     val assignmentId = reference("assignment_id", HomeworkAssignments)
     val submissionId = reference("submission_id", Submissions).nullable()
+    /** null only for files uploaded before per-question attachments existed. */
+    val questionId = reference("question_id", HomeworkQuestions).nullable()
     val fileKey = varchar("file_key", 512)
     val originalName = varchar("original_name", 255)
     val contentType = varchar("content_type", 128)
@@ -193,6 +195,7 @@ object SubmissionAttachments : LongIdTable("submission_attachments") {
     init {
         index("submission_attachments_assignment_id", false, assignmentId)
         index("submission_attachments_submission_id", false, submissionId)
+        index("submission_attachments_question_id", false, questionId)
     }
 }
 

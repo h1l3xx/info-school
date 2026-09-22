@@ -4,6 +4,7 @@ import { api } from "../../api";
 import { SubmissionDetails } from "../../types";
 import { ErrorAlert, StatusBadge, formatDate } from "../../components/ui";
 import AttachmentGallery from "../../components/AttachmentGallery";
+import { attachmentsForQuestion } from "../../utils/studentAttempt";
 
 interface QuestionReview {
   questionId: number;
@@ -117,10 +118,10 @@ export default function CuratorSubmission() {
         </div>
         <div className="muted">Отправлено: {formatDate(s.submittedAt)}</div>
         {s.studentComment && <div className="muted">Комментарий ученика: {s.studentComment}</div>}
-        {details.attachments.length > 0 && (
+        {details.attachments.some((attachment) => attachment.questionId == null) && (
           <>
-            <div style={{ marginTop: 12 }}><strong>Прикреплённые изображения</strong></div>
-            <AttachmentGallery attachments={details.attachments} />
+            <div style={{ marginTop: 12 }}><strong>Изображения без привязки к вопросу (старые решения)</strong></div>
+            <AttachmentGallery attachments={details.attachments.filter((attachment) => attachment.questionId == null)} />
           </>
         )}
       </div>
@@ -154,6 +155,10 @@ export default function CuratorSubmission() {
                   : <span className="muted">— нет ответа —</span>
               }
             </div>
+            {attachmentsForQuestion(details.attachments, a.questionId).length > 0 && (
+              <><div className="muted">Изображения к этому вопросу</div>
+                <AttachmentGallery attachments={attachmentsForQuestion(details.attachments, a.questionId)} /></>
+            )}
             {a.correctAnswer && a.questionType !== "TEXT_OPEN" && (
               <div className="muted" style={{ marginBottom: 8 }}>
                 Эталон: {

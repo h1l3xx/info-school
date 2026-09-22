@@ -566,6 +566,7 @@ class HomeworkService(
 
     private data class AttachmentData(
         val id: Long,
+        val questionId: Long?,
         val originalName: String,
         val contentType: String,
         val sizeBytes: Long,
@@ -591,37 +592,61 @@ class HomeworkService(
         )
     }
 
+    /** Check before accepting the multipart body, then check again under a row lock at insert. */
+    suspend fun checkDraftAttachmentAllowed(assignmentId: Long, questionId: Long) = dbQuery {
+        assertDraftAttachmentAllowed(assignmentId, questionId, lockDraft = false)
+    }
+
+    private fun assertDraftAttachmentAllowed(assignmentId: Long, questionId: Long, lockDraft: Boolean) {
+        val (assignment, homework) = assignmentAndHomework(assignmentId)
+        val draftQuery = SubmissionDrafts.selectAll().where { SubmissionDrafts.assignmentId eq assignmentId }
+        val draft = (if (lockDraft) draftQuery.forUpdate() else draftQuery).singleOrNull()
+            ?: throw HomeworkActionException(HomeworkActionError.ATTEMPT_NOT_STARTED, "Сначала начните работу")
+        if (!draft[SubmissionDrafts.timed] &&
+            homework[Homeworks.dueDate]?.let { !now().isBefore(it) } == true
+        ) {
+            throw HomeworkActionException(HomeworkActionError.DEADLINE_PASSED, "Срок сдачи задания истёк")
+        }
+        if (draft[SubmissionDrafts.expiresAt]?.let { !now().isBefore(it) } == true) {
+            throw HomeworkActionException(HomeworkActionError.TIMER_EXPIRED, "Время выполнения истекло")
+        }
+        val belongsToAttempt = HomeworkQuestions.selectAll().where {
+            (HomeworkQuestions.id eq questionId) and
+                (HomeworkQuestions.homeworkId eq assignment[HomeworkAssignments.homeworkId].value) and
+                (HomeworkQuestions.revision eq draft[SubmissionDrafts.homeworkRevision])
+        }.count() > 0
+        if (!belongsToAttempt) {
+            throw HomeworkActionException(HomeworkActionError.INVALID_PAYLOAD, "Вопрос не принадлежит этой попытке")
+        }
+        val count = SubmissionAttachments.selectAll().where {
+            (SubmissionAttachments.assignmentId eq assignmentId) and
+                SubmissionAttachments.submissionId.isNull() and
+                (SubmissionAttachments.questionId eq questionId)
+        }.count()
+        if (count >= MAX_ATTACHMENTS_PER_QUESTION) {
+            throw HomeworkActionException(
+                HomeworkActionError.ATTACHMENT_LIMIT,
+                "К одному вопросу можно прикрепить не более $MAX_ATTACHMENTS_PER_QUESTION изображений",
+            )
+        }
+    }
+
     suspend fun addDraftAttachment(
         assignmentId: Long,
+        questionId: Long,
         fileKey: String,
         originalName: String,
         contentType: String,
         sizeBytes: Long,
     ): AttachmentDto {
+        if (sizeBytes !in 1L..MAX_ATTACHMENT_BYTES) {
+            throw HomeworkActionException(HomeworkActionError.INVALID_PAYLOAD, "Размер изображения должен быть от 1 байта до 10 МБ")
+        }
         val id = dbQuery {
-            val (_, homework) = assignmentAndHomework(assignmentId)
-            val draft = SubmissionDrafts.selectAll()
-                .where { SubmissionDrafts.assignmentId eq assignmentId }.singleOrNull()
-                ?: throw HomeworkActionException(HomeworkActionError.ATTEMPT_NOT_STARTED, "Сначала начните работу")
-            if (!draft[SubmissionDrafts.timed] &&
-                homework[Homeworks.dueDate]?.let { !now().isBefore(it) } == true
-            ) {
-                throw HomeworkActionException(HomeworkActionError.DEADLINE_PASSED, "Срок сдачи задания истёк")
-            }
-            if (draft[SubmissionDrafts.expiresAt]?.let { !now().isBefore(it) } == true) {
-                throw HomeworkActionException(HomeworkActionError.TIMER_EXPIRED, "Время выполнения истекло")
-            }
-            val count = SubmissionAttachments.selectAll().where {
-                (SubmissionAttachments.assignmentId eq assignmentId) and SubmissionAttachments.submissionId.isNull()
-            }.count()
-            if (count >= MAX_ATTACHMENTS) {
-                throw HomeworkActionException(
-                    HomeworkActionError.ATTACHMENT_LIMIT,
-                    "Можно прикрепить не более $MAX_ATTACHMENTS изображений",
-                )
-            }
+            assertDraftAttachmentAllowed(assignmentId, questionId, lockDraft = true)
             SubmissionAttachments.insertAndGetId {
                 it[this.assignmentId] = assignmentId
+                it[this.questionId] = questionId
                 it[this.fileKey] = fileKey
                 it[this.originalName] = originalName.take(255)
                 it[this.contentType] = contentType
@@ -631,6 +656,7 @@ class HomeworkService(
         }
         return AttachmentDto(
             id = id,
+            questionId = questionId,
             originalName = originalName.take(255),
             contentType = contentType,
             sizeBytes = sizeBytes,
@@ -952,6 +978,7 @@ class HomeworkService(
         SubmissionAttachments.selectAll().where { condition }.orderBy(SubmissionAttachments.id).map {
             AttachmentData(
                 id = it[SubmissionAttachments.id].value,
+                questionId = it[SubmissionAttachments.questionId]?.value,
                 originalName = it[SubmissionAttachments.originalName],
                 contentType = it[SubmissionAttachments.contentType],
                 sizeBytes = it[SubmissionAttachments.sizeBytes],
@@ -963,6 +990,7 @@ class HomeworkService(
     private suspend fun attachmentDtos(data: List<AttachmentData>): List<AttachmentDto> = data.map {
         AttachmentDto(
             id = it.id,
+            questionId = it.questionId,
             originalName = it.originalName,
             contentType = it.contentType,
             sizeBytes = it.sizeBytes,
@@ -1035,7 +1063,8 @@ class HomeworkService(
     }
 
     companion object {
-        const val MAX_ATTACHMENTS = 5L
+        const val MAX_ATTACHMENTS_PER_QUESTION = 5L
+        const val MAX_ATTACHMENT_BYTES = 10L * 1024 * 1024
         const val MAX_COMMENT_LENGTH = 5_000
         const val MAX_ANSWER_LENGTH = 20_000
     }

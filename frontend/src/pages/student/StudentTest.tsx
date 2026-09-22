@@ -5,7 +5,7 @@ import { Attachment, AttemptState, DraftSaved, HomeworkDetails, Submission, Subm
 import { Empty, ErrorAlert, StatusBadge, formatDate } from "../../components/ui";
 import QuestionAttachment from "../../components/QuestionAttachment";
 import AttachmentGallery from "../../components/AttachmentGallery";
-import { StoredDraft, formatRemaining, localDraftKey, readLocalDraft, secondsUntil, shouldRestoreLocalDraft, validateSolutionImage } from "../../utils/studentAttempt";
+import { MAX_SOLUTION_IMAGES_PER_QUESTION, StoredDraft, attachmentsForQuestion, formatRemaining, localDraftKey, readLocalDraft, secondsUntil, shouldRestoreLocalDraft, validateSolutionImage } from "../../utils/studentAttempt";
 
 function displayAnswer(type: string, answer: string): string {
   if (type === "SINGLE_CHOICE") return `вариант №${Number(answer) + 1}`;
@@ -211,23 +211,22 @@ export default function StudentTest() {
     void sendSubmission();
   }
 
-  async function uploadAttachments(files: FileList | null) {
+  async function uploadAttachments(questionId: number, files: FileList | null) {
     if (!files || !attempt) return;
-    const available = 5 - attempt.attachments.length;
-    const selected = Array.from(files).slice(0, available);
-    if (selected.length === 0) {
-      setError("Можно прикрепить не более 5 изображений");
+    const available = MAX_SOLUTION_IMAGES_PER_QUESTION - attachmentsForQuestion(attempt.attachments, questionId).length;
+    if (files.length > available || available <= 0) {
+      setError(`К одному вопросу можно прикрепить не более ${MAX_SOLUTION_IMAGES_PER_QUESTION} изображений`);
       return;
     }
     setUploading(true);
     setError(null);
     try {
-      for (const file of selected) {
+      for (const file of Array.from(files)) {
         const validationError = validateSolutionImage(file);
         if (validationError) throw new Error(validationError);
         const form = new FormData();
         form.append("file", file);
-        const attachment = await apiUpload<Attachment>(`/api/student/assignments/${id}/attachments`, form);
+        const attachment = await apiUpload<Attachment>(`/api/student/assignments/${id}/questions/${questionId}/attachments`, form);
         setAttempt((current) => current ? {
           ...current,
           attachments: [...current.attachments, attachment],
@@ -288,7 +287,10 @@ export default function StudentTest() {
             </div>
             {shown.submission.grade != null && <div>Итоговая оценка: <strong>{shown.submission.grade}</strong></div>}
             {shown.submission.curatorComment && <div className="muted">Комментарий куратора: {shown.submission.curatorComment}</div>}
-            <AttachmentGallery attachments={shown.attachments} />
+            {shown.attachments.some((attachment) => attachment.questionId == null) && (
+              <><div className="muted">Изображения без привязки к вопросу (старые решения)</div>
+                <AttachmentGallery attachments={shown.attachments.filter((attachment) => attachment.questionId == null)} /></>
+            )}
           </div>
           {shown.answers.map((answer, index) => (
             <div key={answer.questionId} className={`question ${answer.isCorrect === true ? "correct" : answer.isCorrect === false ? "incorrect" : "pending"}`}>
@@ -299,6 +301,7 @@ export default function StudentTest() {
                 {answer.isCorrect === null && <span className="badge gray">{answer.curatorScore == null ? "Проверит куратор" : `${answer.curatorScore}/${answer.maxPoints}`}</span>}
               </div>
               <div>Ваш ответ: {answer.answer ? displayAnswer(answer.questionType, answer.answer) : <span className="muted">— нет ответа —</span>}</div>
+              <AttachmentGallery attachments={attachmentsForQuestion(shown.attachments, answer.questionId)} />
               {answer.curatorComment && <div className="muted">Комментарий: {answer.curatorComment}</div>}
             </div>
           ))}
@@ -389,24 +392,24 @@ export default function StudentTest() {
                     ) : (
                       <textarea rows={4} placeholder="Развёрнутый ответ" value={answers[question.id] ?? ""} onChange={(event) => setAnswers((current) => ({ ...current, [question.id]: event.target.value }))} />
                     )}
+                    <div className="field" style={{ marginTop: 12 }}>
+                      <label>Изображения к вопросу (до {MAX_SOLUTION_IMAGES_PER_QUESTION})</label>
+                      <input
+                        type="file"
+                        multiple
+                        accept="image/png,image/jpeg,image/webp,image/gif"
+                        disabled={uploading || attachmentsForQuestion(attempt.attachments, question.id).length >= MAX_SOLUTION_IMAGES_PER_QUESTION}
+                        onChange={(event) => { void uploadAttachments(question.id, event.target.files); event.currentTarget.value = ""; }}
+                      />
+                      <div className="muted">PNG, JPEG, WebP или GIF до 10 МБ каждый. Файлы сохраняются сразу.</div>
+                      <AttachmentGallery attachments={attachmentsForQuestion(attempt.attachments, question.id)} onRemove={removeAttachment} />
+                    </div>
                   </div>
                 ))}
                 <div className="card">
                   <div className="field">
                     <label>Комментарий к решению (необязательно)</label>
                     <textarea rows={2} value={comment} onChange={(event) => setComment(event.target.value)} />
-                  </div>
-                  <div className="field">
-                    <label>Изображения решения (до 5)</label>
-                    <input
-                      type="file"
-                      multiple
-                      accept="image/png,image/jpeg,image/webp,image/gif"
-                      disabled={uploading || attempt.attachments.length >= 5}
-                      onChange={(event) => { void uploadAttachments(event.target.files); event.currentTarget.value = ""; }}
-                    />
-                    <div className="muted">PNG, JPEG, WebP или GIF до 10 МБ. Файлы загружаются сразу и сохраняются вместе с черновиком.</div>
-                    <AttachmentGallery attachments={attempt.attachments} onRemove={removeAttachment} />
                   </div>
                   <button type="submit" disabled={busy || uploading || homework.questions.length === 0}>
                     {busy ? "Отправка…" : "Отправить решение"}

@@ -22,6 +22,32 @@ import kotlin.test.assertFailsWith
 class MultipartTest {
 
     @Test
+    fun `multipart overhead does not reduce allowed file size`() = testApplication {
+        application {
+            routing {
+                post("/upload") {
+                    call.readMultipart(maxSizeBytes = 4, maxRequestBytes = 1024).use {
+                        call.respondText(it.file?.size.toString())
+                    }
+                }
+            }
+        }
+
+        val response = client.submitFormWithBinaryData(
+            url = "/upload",
+            formData = formData {
+                append("file", "data".encodeToByteArray(), Headers.build {
+                    append(HttpHeaders.ContentType, "image/png")
+                    append(HttpHeaders.ContentDisposition, "filename=answer.png")
+                })
+            },
+        )
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        assertEquals("4", response.bodyAsText())
+    }
+
+    @Test
     fun `file is read from disk and deleted after request`() = testApplication {
         lateinit var uploadedFile: UploadedFile
         application {

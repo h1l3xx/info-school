@@ -194,6 +194,7 @@ data class DraftSavedDto(val updatedAt: String, val saveVersion: Long)
 @Serializable
 data class AttachmentDto(
     val id: Long,
+    val questionId: Long? = null,
     val originalName: String,
     val contentType: String,
     val sizeBytes: Long,

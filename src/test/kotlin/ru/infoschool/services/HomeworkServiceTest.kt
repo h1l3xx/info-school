@@ -23,6 +23,7 @@ import ru.infoschool.db.Users
 import ru.infoschool.models.AnswerRequest
 import ru.infoschool.models.HomeworkRequest
 import ru.infoschool.models.QuestionRequest
+import ru.infoschool.models.ReviewRequest
 import ru.infoschool.models.SaveDraftRequest
 import ru.infoschool.storage.HomeworkStorage
 import java.time.Clock
@@ -157,32 +158,83 @@ class HomeworkServiceTest {
     }
 
     @Test
-    fun `draft attachments are limited and move to submitted attempt`() = runBlocking {
-        val homework = service.createHomework(homework(), adminId)
+    fun `attachments are limited per question and move to submitted attempt`() = runBlocking {
+        val homework = service.createHomework(homework().copy(questions = listOf(
+            QuestionRequest(type = "TEXT_AUTO", text = "Первый вопрос", correctAnswer = "один"),
+            QuestionRequest(type = "TEXT_AUTO", text = "Второй вопрос", correctAnswer = "два"),
+        )), adminId)
         val assignmentId = service.assign(homework.id, studentId, curatorId)!!
+        val questions = service.homeworkQuestionsFull(homework.id)
         service.startAttempt(assignmentId)
         repeat(5) { index ->
             service.addDraftAttachment(
                 assignmentId,
+                questions[0].id,
                 "key-$index",
                 "solution-$index.png",
                 "image/png",
                 100,
             )
         }
+        val secondQuestionImage = service.addDraftAttachment(
+            assignmentId, questions[1].id, "second", "second.png", "image/png", 100,
+        )
+        assertEquals(questions[1].id, secondQuestionImage.questionId)
         val limitError = assertFailsWith<HomeworkActionException> {
-            service.addDraftAttachment(assignmentId, "six", "six.png", "image/png", 100)
+            service.addDraftAttachment(assignmentId, questions[0].id, "six", "six.png", "image/png", 100)
         }
         assertEquals(HomeworkActionError.ATTACHMENT_LIMIT, limitError.reason)
+        assertEquals(6, service.currentAttempt(assignmentId)?.attachments?.size)
 
-        val question = service.homeworkQuestionsFull(homework.id).single()
         val submission = service.submitAnswers(
             assignmentId,
-            listOf(AnswerRequest(question.id, "старый ответ")),
+            listOf(AnswerRequest(questions[0].id, "один"), AnswerRequest(questions[1].id, "два")),
             "",
         )
-        assertEquals(5, submission.attachments.size)
+        assertEquals(6, submission.attachments.size)
+        assertEquals(5, submission.attachments.count { it.questionId == questions[0].id })
+        assertEquals(1, submission.attachments.count { it.questionId == questions[1].id })
         assertTrue(submission.submission.hasFile)
+    }
+
+    @Test
+    fun `attachment rejects foreign question and oversized file`() = runBlocking {
+        val homework = service.createHomework(homework(), adminId)
+        val otherHomework = service.createHomework(homework(), adminId)
+        val assignmentId = service.assign(homework.id, studentId, curatorId)!!
+        val question = service.homeworkQuestionsFull(homework.id).single()
+        val foreignQuestion = service.homeworkQuestionsFull(otherHomework.id).single()
+        service.startAttempt(assignmentId)
+
+        val foreign = assertFailsWith<HomeworkActionException> {
+            service.addDraftAttachment(assignmentId, foreignQuestion.id, "foreign", "foreign.png", "image/png", 100)
+        }
+        assertEquals(HomeworkActionError.INVALID_PAYLOAD, foreign.reason)
+        for (size in listOf(0L, HomeworkService.MAX_ATTACHMENT_BYTES + 1)) {
+            val invalidSize = assertFailsWith<HomeworkActionException> {
+                service.addDraftAttachment(assignmentId, question.id, "invalid", "invalid.png", "image/png", size)
+            }
+            assertEquals(HomeworkActionError.INVALID_PAYLOAD, invalidSize.reason)
+        }
+        assertTrue(service.currentAttempt(assignmentId)?.attachments?.isEmpty() == true)
+    }
+
+    @Test
+    fun `rework can attach images to a question without changing previous submission`() = runBlocking {
+        val homework = service.createHomework(homework(), adminId)
+        val assignmentId = service.assign(homework.id, studentId, curatorId)!!
+        val question = service.homeworkQuestionsFull(homework.id).single()
+        service.startAttempt(assignmentId)
+        service.addDraftAttachment(assignmentId, question.id, "first", "first.png", "image/png", 100)
+        val first = service.submitAnswers(assignmentId, listOf(AnswerRequest(question.id, "первый")), "")
+        assertTrue(service.review(first.submission.id, curatorId, ReviewRequest(status = "RETURNED")))
+
+        service.startAttempt(assignmentId)
+        service.addDraftAttachment(assignmentId, question.id, "rework", "rework.png", "image/png", 100)
+        val second = service.submitAnswers(assignmentId, listOf(AnswerRequest(question.id, "исправлено")), "")
+        assertEquals(listOf("first.png"), service.submissionDetails(first.submission.id, false)?.attachments?.map { it.originalName })
+        assertEquals(listOf("rework.png"), second.attachments.map { it.originalName })
+        assertEquals(question.id, second.attachments.single().questionId)
     }
 
     @Test
@@ -280,7 +332,8 @@ class HomeworkServiceTest {
         val homework = service.createHomework(homework(durationMinutes = 1), adminId)
         val assignmentId = service.assign(homework.id, studentId, curatorId)!!
         service.startAttempt(assignmentId)
-        val attachment = service.addDraftAttachment(assignmentId, "key", "solution.png", "image/png", 100)
+        val questionId = service.homeworkQuestionsFull(homework.id).single().id
+        val attachment = service.addDraftAttachment(assignmentId, questionId, "key", "solution.png", "image/png", 100)
         clock.advanceSeconds(61)
 
         val removeError = assertFailsWith<HomeworkActionException> {
@@ -288,7 +341,7 @@ class HomeworkServiceTest {
         }
         assertEquals(HomeworkActionError.TIMER_EXPIRED, removeError.reason)
         val addError = assertFailsWith<HomeworkActionException> {
-            service.addDraftAttachment(assignmentId, "another", "another.png", "image/png", 100)
+            service.addDraftAttachment(assignmentId, questionId, "another", "another.png", "image/png", 100)
         }
         assertEquals(HomeworkActionError.TIMER_EXPIRED, addError.reason)
         assertEquals(1, service.finalizeExpiredDrafts())

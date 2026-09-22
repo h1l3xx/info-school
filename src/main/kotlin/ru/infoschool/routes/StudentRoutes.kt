@@ -1,5 +1,6 @@
 package ru.infoschool.routes
 
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
@@ -126,16 +127,27 @@ fun Route.studentRoutes(
                 }
             }
 
-            post("/assignments/{id}/attachments") {
+            post("/assignments/{id}/questions/{questionId}/attachments") {
                 val assignmentId = call.parameters["id"]?.toLongOrNull()
                     ?: return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id"))
+                val questionId = call.parameters["questionId"]?.toLongOrNull()
+                    ?: return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id вопроса"))
                 val owner = homeworkService.assignmentOwner(assignmentId)
                 if (owner == null || owner.first != call.userPrincipal().userId) {
                     return@post call.respond(HttpStatusCode.Forbidden, ErrorResponse("Задание не назначено этому ученику"))
                 }
+                try {
+                    homeworkService.checkDraftAttachmentAllowed(assignmentId, questionId)
+                } catch (error: HomeworkActionException) {
+                    return@post call.respondHomeworkError(error)
+                }
                 val maxImageSizeMb = minOf(config.upload.maxSubmissionSizeMb, 10L)
                 val maxBytes = maxImageSizeMb * 1024 * 1024
-                val multipart = call.readMultipart(maxBytes)
+                // Multipart framing needs a little headroom, but not an unlimited body.
+                if (call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()?.let { it > maxBytes + 1024 * 1024 } == true) {
+                    return@post call.respond(HttpStatusCode.PayloadTooLarge, ErrorResponse("Файл превышает допустимый размер"))
+                }
+                val multipart = call.readMultipart(maxBytes, maxBytes + 1024 * 1024)
                 try {
                     val file = multipart.file
                         ?: return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Файл не передан"))
@@ -159,6 +171,7 @@ fun Route.studentRoutes(
                             HttpStatusCode.Created,
                             homeworkService.addDraftAttachment(
                                 assignmentId,
+                                questionId,
                                 key,
                                 file.fileName,
                                 file.contentType,
