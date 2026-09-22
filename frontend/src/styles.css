@@ -796,6 +796,33 @@ button.small { padding: 6px 12px; font-size: 13px; border-radius: 8px; }
   flex-wrap: wrap;
 }
 
+.hide-graded-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  min-height: 38px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.hide-graded-filter input[type="checkbox"] {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--primary);
+}
+
+.hide-graded-filter input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+  box-shadow: none;
+}
+
 a { color: var(--primary-strong); font-weight: 600; text-decoration: none; }
 a:hover { text-decoration: underline; }
 

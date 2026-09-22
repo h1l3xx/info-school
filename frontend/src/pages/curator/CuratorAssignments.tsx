@@ -62,7 +62,7 @@ export default function CuratorAssignments() {
             <option value="GRADED">Оценено</option>
             <option value="RETURNED">На доработке</option>
           </select>
-          <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+          <label className="hide-graded-filter">
             <input type="checkbox" checked={hideGraded} onChange={(e) => setHideGraded(e.target.checked)} />
             <span>Скрыть оценённые</span>
           </label>
