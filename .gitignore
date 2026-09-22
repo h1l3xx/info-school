@@ -6,3 +6,6 @@ frontend/dist/
 *.iml
 .env
 .DS_Store
+
+# Локальная инструкция по production-релизам; не публиковать вместе с кодом.
+/RELEASE_RUNBOOK.local.md
