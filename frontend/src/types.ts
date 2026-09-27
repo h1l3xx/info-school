@@ -85,6 +85,9 @@ export interface Assignment {
   grade: number | null;
   maxScore: number | null;
   dueDate: string | null;
+  baseDueDate?: string | null;
+  dueDateOverride?: string | null;
+  correctionAvailable?: boolean;
 }
 
 export interface Submission {
@@ -99,6 +102,7 @@ export interface Submission {
   submittedAt: string;
   gradedAt: string | null;
   hasFile: boolean;
+  isCorrection?: boolean;
 }
 
 export interface AnswerResult {
@@ -132,6 +136,7 @@ export interface Attachment {
 export interface AttemptState {
   assignmentId: number;
   homeworkRevision: number;
+  isCorrection: boolean;
   startedAt: string;
   expiresAt: string | null;
   serverNow: string;
@@ -141,6 +146,13 @@ export interface AttemptState {
   answers: { questionId: number; answer: string }[];
   comment: string;
   attachments: Attachment[];
+}
+
+export interface AttemptAvailability {
+  canStart: boolean;
+  isCorrection: boolean;
+  reasonCode: string | null;
+  reason: string | null;
 }
 
 export interface DraftSaved {

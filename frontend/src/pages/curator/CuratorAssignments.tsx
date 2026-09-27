@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { Assignment, Submission } from "../../types";
@@ -14,12 +14,49 @@ export default function CuratorAssignments() {
   const [hideGraded, setHideGraded] = useState(false);
   const [homeworkFilter, setHomeworkFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [deadlineEditing, setDeadlineEditing] = useState<Assignment | null>(null);
+  const [deadlineValue, setDeadlineValue] = useState("");
+  const [deadlineBusy, setDeadlineBusy] = useState(false);
+
+  const loadAssignments = useCallback(() => api<Assignment[]>("/api/curator/assignments").then(setAssignments), []);
 
   useEffect(() => {
-    api<Assignment[]>("/api/curator/assignments")
-      .then(setAssignments)
-      .catch((e) => setError(e instanceof Error ? e.message : "Ошибка"));
-  }, []);
+    loadAssignments().catch((e) => setError(e instanceof Error ? e.message : "Ошибка"));
+  }, [loadAssignments]);
+
+  function editDeadline(assignment: Assignment) {
+    setDeadlineEditing(assignment);
+    setDeadlineValue((assignment.dueDateOverride ?? assignment.dueDate ?? "").slice(0, 16));
+    setError(null);
+  }
+
+  async function updateDeadline(dueDate: string | null) {
+    if (!deadlineEditing) return;
+    setDeadlineBusy(true);
+    setError(null);
+    try {
+      await api(`/api/curator/assignments/${deadlineEditing.id}/deadline`, {
+        method: "PUT",
+        body: { dueDate },
+      });
+      await loadAssignments();
+      setDeadlineEditing(null);
+      setDeadlineValue("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось изменить срок");
+    } finally {
+      setDeadlineBusy(false);
+    }
+  }
+
+  function submitDeadline(event: FormEvent) {
+    event.preventDefault();
+    if (!deadlineValue) {
+      setError("Укажите новый срок или верните общий срок задания");
+      return;
+    }
+    void updateDeadline(deadlineValue);
+  }
 
   async function toggle(assignmentId: number) {
     setError(null);
@@ -69,6 +106,35 @@ export default function CuratorAssignments() {
         </div>
       </div>
       <ErrorAlert message={error} />
+      {deadlineEditing && (
+        <div className="card">
+          <div className="toolbar">
+            <div>
+              <h2 style={{ margin: 0 }}>Индивидуальный срок</h2>
+              <div className="muted">{deadlineEditing.studentName} · ДЗ №{deadlineEditing.homeworkNumber}</div>
+            </div>
+            <button className="secondary small" type="button" onClick={() => setDeadlineEditing(null)}>Закрыть</button>
+          </div>
+          <form onSubmit={submitDeadline}>
+            <div className="field">
+              <label>Новый срок сдачи</label>
+              <input type="datetime-local" value={deadlineValue} onChange={(event) => setDeadlineValue(event.target.value)} />
+              <div className="muted">
+                Общий срок: {deadlineEditing.baseDueDate ? formatDate(deadlineEditing.baseDueDate) : "не задан"}.
+                Новый срок должен быть в будущем.
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button type="submit" disabled={deadlineBusy}>{deadlineBusy ? "Сохранение…" : "Сохранить срок"}</button>
+              {deadlineEditing.dueDateOverride && (
+                <button className="secondary" type="button" disabled={deadlineBusy} onClick={() => void updateDeadline(null)}>
+                  Вернуть общий срок
+                </button>
+              )}
+            </div>
+          </form>
+        </div>
+      )}
       <div className="card" style={{ padding: 0 }}>
         {filteredAssignments.length === 0 ? (
           <Empty text="По выбранным фильтрам заданий нет" />
@@ -92,18 +158,22 @@ export default function CuratorAssignments() {
                       <td>{a.studentName}</td>
                       <td className="muted">
                         {a.dueDate ? new Date(a.dueDate).toLocaleDateString("ru-RU") : "—"}
+                        {a.dueDateOverride && <div>Индивидуальный</div>}
                       </td>
                       <td><StatusBadge status={a.status} /></td>
                       <td>{a.grade ?? "—"}</td>
-                      <td style={{ textAlign: "right" }}>
-                        <button
-                          className="secondary small"
-                          disabled={a.status === "NOT_SUBMITTED"}
-                          onClick={() => toggle(a.id)}
-                          style={{ minWidth: "85px" }}
-                        >
-                          {expanded === a.id ? "Скрыть" : "Решения"}
-                        </button>
+                      <td>
+                        <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, flexWrap: "wrap" }}>
+                          <button className="secondary small" onClick={() => editDeadline(a)}>Изменить срок</button>
+                          <button
+                            className="secondary small"
+                            disabled={a.status === "NOT_SUBMITTED"}
+                            onClick={() => toggle(a.id)}
+                            style={{ minWidth: "85px" }}
+                          >
+                            {expanded === a.id ? "Скрыть" : "Решения"}
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );

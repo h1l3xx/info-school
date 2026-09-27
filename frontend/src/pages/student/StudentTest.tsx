@@ -1,7 +1,7 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError, api, apiUpload } from "../../api";
-import { Attachment, AttemptState, DraftSaved, HomeworkDetails, Submission, SubmissionDetails } from "../../types";
+import { Attachment, AttemptAvailability, AttemptState, DraftSaved, HomeworkDetails, Submission, SubmissionDetails } from "../../types";
 import { Empty, ErrorAlert, StatusBadge, formatDate } from "../../components/ui";
 import QuestionAttachment from "../../components/QuestionAttachment";
 import AttachmentGallery from "../../components/AttachmentGallery";
@@ -21,6 +21,7 @@ export default function StudentTest() {
   const [homework, setHomework] = useState<HomeworkDetails | null>(null);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [attempt, setAttempt] = useState<AttemptState | null>(null);
+  const [availability, setAvailability] = useState<AttemptAvailability | null>(null);
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [comment, setComment] = useState("");
   const [result, setResult] = useState<SubmissionDetails | null>(null);
@@ -53,16 +54,18 @@ export default function StudentTest() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [hw, subs, existingDraft] = await Promise.all([
+      const [hw, subs, existingDraft, nextAvailability] = await Promise.all([
         api<HomeworkDetails>(`/api/student/assignments/${id}/homework`),
         api<Submission[]>(`/api/student/assignments/${id}/submissions`),
         api<AttemptState | undefined>(`/api/student/assignments/${id}/draft`),
+        api<AttemptAvailability>(`/api/student/assignments/${id}/attempt/availability`),
       ]);
       setHomework(hw);
       setSubmissions(subs);
+      setAvailability(nextAvailability);
       const pending = subs.some((submission) => submission.status === "SUBMITTED" || submission.status === "IN_REVIEW");
       let activeDraft = existingDraft;
-      if (!activeDraft && hw.durationMinutes == null && !pending) {
+      if (!activeDraft && subs.length === 0 && hw.durationMinutes == null && !pending && nextAvailability.canStart) {
         activeDraft = await api<AttemptState>(`/api/student/assignments/${id}/attempt/start`, { method: "POST" });
       }
       if (activeDraft) applyAttempt(activeDraft, hw);
@@ -142,13 +145,16 @@ export default function StudentTest() {
     return () => window.clearInterval(interval);
   }, [attempt?.assignmentId]);
 
-  async function beginTimedAttempt() {
+  async function beginAttempt() {
     if (!homework) return;
     setBusy(true);
     setError(null);
     try {
       const state = await api<AttemptState>(`/api/student/assignments/${id}/attempt/start`, { method: "POST" });
       applyAttempt(state, homework);
+      setResult(null);
+      setViewing(null);
+      setAvailability({ canStart: true, isCorrection: state.isCorrection, reasonCode: null, reason: null });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Не удалось начать работу");
     } finally {
@@ -268,6 +274,7 @@ export default function StudentTest() {
   const hasPendingSubmission = submissions.some(
     (submission) => submission.status === "SUBMITTED" || submission.status === "IN_REVIEW",
   );
+  const latestSubmissionId = submissions.length > 0 ? submissions[submissions.length - 1].id : null;
 
   return (
     <>
@@ -305,6 +312,13 @@ export default function StudentTest() {
               {answer.curatorComment && <div className="muted">Комментарий: {answer.curatorComment}</div>}
             </div>
           ))}
+          {availability?.canStart && availability.isCorrection && shown.submission.id === latestSubmissionId && (
+            <div className="card" style={{ textAlign: "center" }}>
+              <strong>Работа над ошибками доступна</strong>
+              <p className="muted">Предыдущие ответы уже перенесены — исправьте ошибки и отправьте работу повторно.</p>
+              <button onClick={beginAttempt} disabled={busy}>{busy ? "Запуск…" : "Выполнить работу над ошибками"}</button>
+            </div>
+          )}
           <button className="secondary" onClick={() => { setResult(null); setViewing(null); }}>
             Назад к заданию
           </button>
@@ -324,7 +338,7 @@ export default function StudentTest() {
                           <td>{formatDate(submission.submittedAt)}</td>
                           <td>{submission.autoScore}/{submission.autoMaxScore}</td>
                           <td><StatusBadge status={submission.status} /></td>
-                          <td>{submission.grade ?? "—"}</td>
+                          <td>{submission.grade ?? "—"}{submission.isCorrection && <div className="muted">Работа над ошибками</div>}</td>
                           <td style={{ textAlign: "right" }}>
                             <button className="secondary small" onClick={() => viewSubmission(submission.id)}>Подробнее</button>
                           </td>
@@ -342,19 +356,33 @@ export default function StudentTest() {
               <div style={{ fontSize: 16, marginBottom: 8 }}>У вас есть отправленное решение на проверке</div>
               <div className="muted">Дождитесь проверки куратора.</div>
             </div>
-          ) : !attempt ? (
+          ) : !attempt && availability?.canStart ? (
             <div className="card" style={{ textAlign: "center", padding: 32 }}>
-              <h2 style={{ marginTop: 0 }}>{homework.durationMinutes ? "Работа с таймером" : "Подготовка формы"}</h2>
+              <h2 style={{ marginTop: 0 }}>
+                {availability.isCorrection ? "Работа над ошибками" : homework.durationMinutes ? "Работа с таймером" : "Новая попытка"}
+              </h2>
+              {availability.isCorrection && <p>Предыдущие ответы будут перенесены в форму. Исправьте ошибки и отправьте решение повторно.</p>}
               {homework.durationMinutes && (
                 <p>После начала у вас будет {homework.durationMinutes} минут. Таймер не остановится при закрытии страницы.</p>
               )}
-              <button onClick={beginTimedAttempt} disabled={busy}>{busy ? "Запуск…" : "Начать работу"}</button>
+              <button onClick={beginAttempt} disabled={busy}>
+                {busy ? "Запуск…" : availability.isCorrection ? "Выполнить работу над ошибками" : "Начать работу"}
+              </button>
+            </div>
+          ) : !attempt ? (
+            <div className="card" style={{ textAlign: "center", padding: 32 }}>
+              <strong>{availability?.reason ?? "Новая попытка сейчас недоступна"}</strong>
+              {availability?.reasonCode === "DEADLINE_PASSED" && (
+                <p className="muted">Если срок нужно продлить, обратитесь к своему куратору.</p>
+              )}
             </div>
           ) : (
             <>
               <div className="card timer-panel">
                 <div>
-                  <strong>{remainingSeconds == null ? "Работа без таймера" : "До автоматической отправки"}</strong>
+                  <strong>
+                    {attempt.isCorrection ? "Работа над ошибками" : remainingSeconds == null ? "Работа без таймера" : "До автоматической отправки"}
+                  </strong>
                   <div className="muted">
                     {saveState === "saving" && "Сохраняем…"}
                     {saveState === "saved" && "Все изменения сохранены"}
@@ -412,7 +440,7 @@ export default function StudentTest() {
                     <textarea rows={2} value={comment} onChange={(event) => setComment(event.target.value)} />
                   </div>
                   <button type="submit" disabled={busy || uploading || homework.questions.length === 0}>
-                    {busy ? "Отправка…" : "Отправить решение"}
+                    {busy ? "Отправка…" : attempt.isCorrection ? "Отправить исправления" : "Отправить решение"}
                   </button>
                 </div>
               </form>

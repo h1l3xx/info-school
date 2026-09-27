@@ -205,6 +205,7 @@ data class AttachmentDto(
 data class AttemptStateDto(
     val assignmentId: Long,
     val homeworkRevision: Int,
+    val isCorrection: Boolean = false,
     val startedAt: String,
     val expiresAt: String? = null,
     val serverNow: String,
@@ -264,7 +265,11 @@ data class AssignmentDto(
     val status: String,
     val grade: Int?,
     val maxScore: Int?,
+    /** Эффективный срок: индивидуальный, если он задан, иначе общий. */
     val dueDate: String?,
+    val baseDueDate: String? = null,
+    val dueDateOverride: String? = null,
+    val correctionAvailable: Boolean = false,
 )
 
 @Serializable
@@ -280,7 +285,19 @@ data class SubmissionDto(
     val submittedAt: String,
     val gradedAt: String?,
     val hasFile: Boolean = false,
+    val isCorrection: Boolean = false,
 )
+
+@Serializable
+data class AttemptAvailabilityDto(
+    val canStart: Boolean,
+    val isCorrection: Boolean = false,
+    val reasonCode: String? = null,
+    val reason: String? = null,
+)
+
+@Serializable
+data class UpdateAssignmentDeadlineRequest(val dueDate: String? = null)
 
 @Serializable
 data class SubmissionDetailsDto(

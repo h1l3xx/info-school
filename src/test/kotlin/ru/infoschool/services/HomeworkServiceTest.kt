@@ -158,6 +158,80 @@ class HomeworkServiceTest {
     }
 
     @Test
+    fun `curator return grants correction despite exhausted ordinary attempt limit`() = runBlocking {
+        val homework = service.createHomework(
+            homework(maxAttempts = 1).copy(
+                questions = listOf(QuestionRequest(type = "TEXT_OPEN", text = "Решение", points = 2)),
+            ),
+            adminId,
+        )
+        val assignmentId = service.assign(homework.id, studentId, curatorId)!!
+        val question = service.homeworkQuestionsFull(homework.id).single()
+        val first = service.submitAnswers(assignmentId, listOf(AnswerRequest(question.id, "первая версия")), "")
+        assertEquals("SUBMITTED", first.submission.status)
+        assertEquals(HomeworkActionError.ATTEMPT_ALREADY_PENDING.name, service.attemptAvailability(assignmentId).reasonCode)
+        assertTrue(service.review(first.submission.id, curatorId, ReviewRequest(status = "RETURNED")))
+
+        val availability = service.attemptAvailability(assignmentId)
+        assertTrue(availability.canStart)
+        assertTrue(availability.isCorrection)
+        val correction = service.startAttempt(assignmentId)
+        assertTrue(correction.isCorrection)
+        assertEquals("первая версия", correction.answers.single().answer)
+    }
+
+    @Test
+    fun `failed automatic homework immediately offers correction but statistics keep first attempt`() = runBlocking {
+        val homework = service.createHomework(homework(maxAttempts = 1), adminId)
+        val assignmentId = service.assign(homework.id, studentId, curatorId)!!
+        val question = service.homeworkQuestionsFull(homework.id).single()
+
+        val first = service.submitAnswers(assignmentId, listOf(AnswerRequest(question.id, "ошибка")), "")
+        assertEquals("GRADED", first.submission.status)
+        assertEquals(0, first.submission.grade)
+        assertTrue(service.attemptAvailability(assignmentId).isCorrection)
+
+        val correction = service.startAttempt(assignmentId)
+        assertTrue(correction.isCorrection)
+        assertEquals("ошибка", correction.answers.single().answer)
+        val corrected = service.submitAnswers(
+            assignmentId,
+            listOf(AnswerRequest(question.id, "старый ответ")),
+            "",
+        )
+        assertTrue(corrected.submission.isCorrection)
+        assertEquals(1, corrected.submission.grade)
+
+        val statistics = StatisticsService(TopicService()).getStudentStatistics(studentId)
+        assertEquals(0.0, statistics.averageTrialScore)
+        assertEquals(0.0, statistics.correctAnswersRate)
+        assertEquals(100.0, statistics.completionRate)
+        assertEquals(1, statistics.trialHistory.size)
+        assertEquals(0, statistics.trialHistory.single().score)
+    }
+
+    @Test
+    fun `curator can extend an expired assignment for one student`() = runBlocking {
+        val homework = service.createHomework(homework(dueDate = "2026-09-20T09:59:59"), adminId)
+        val assignmentId = service.assign(homework.id, studentId, curatorId)!!
+        assertEquals(HomeworkActionError.DEADLINE_PASSED.name, service.attemptAvailability(assignmentId).reasonCode)
+
+        val extended = LocalDateTime.of(2026, 9, 20, 12, 0)
+        assertTrue(service.updateAssignmentDeadline(assignmentId, curatorId, extended))
+        assertEquals("2026-09-20T12:00:00", service.assignmentsOfStudent(studentId).single().dueDate)
+        assertEquals("2026-09-20T12:00:00", service.assignmentsOfCurator(curatorId).single().dueDateOverride)
+        assertEquals("2026-09-20T12:00:00", service.homeworkDetailsForAssignment(assignmentId)?.dueDate)
+        assertTrue(service.attemptAvailability(assignmentId).canStart)
+        service.startAttempt(assignmentId)
+
+        assertEquals(false, service.updateAssignmentDeadline(assignmentId, adminId, extended.plusHours(1)))
+        val past = assertFailsWith<HomeworkActionException> {
+            service.updateAssignmentDeadline(assignmentId, curatorId, LocalDateTime.of(2026, 9, 20, 9, 0))
+        }
+        assertEquals(HomeworkActionError.INVALID_PAYLOAD, past.reason)
+    }
+
+    @Test
     fun `attachments are limited per question and move to submitted attempt`() = runBlocking {
         val homework = service.createHomework(homework().copy(questions = listOf(
             QuestionRequest(type = "TEXT_AUTO", text = "Первый вопрос", correctAnswer = "один"),

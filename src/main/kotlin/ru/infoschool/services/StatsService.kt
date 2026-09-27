@@ -32,8 +32,12 @@ class StatsService {
                 .where { Submissions.assignmentId inList assignmentIds }
                 .toList()
 
-        val submittedAssignments = submissions.map { it[Submissions.assignmentId].value }.toSet()
-        val grades = submissions
+        val firstSubmissions = submissions
+            .groupBy { it[Submissions.assignmentId].value }
+            .values
+            .mapNotNull { attempts -> attempts.minByOrNull { it[Submissions.id].value } }
+        val submittedAssignments = firstSubmissions.map { it[Submissions.assignmentId].value }.toSet()
+        val grades = firstSubmissions
             .filter { it[Submissions.status] == SubmissionStatus.GRADED }
             .mapNotNull { it[Submissions.grade] }
 
@@ -49,8 +53,11 @@ class StatsService {
     }
 
     suspend fun systemStats(): SystemStatsDto = dbQuery {
-        val grades = Submissions.selectAll()
-            .where { Submissions.status eq SubmissionStatus.GRADED }
+        val grades = Submissions.selectAll().toList()
+            .groupBy { it[Submissions.assignmentId].value }
+            .values
+            .mapNotNull { attempts -> attempts.minByOrNull { it[Submissions.id].value } }
+            .filter { it[Submissions.status] == SubmissionStatus.GRADED }
             .mapNotNull { it[Submissions.grade] }
         SystemStatsDto(
             totalUsers = Users.selectAll().count(),

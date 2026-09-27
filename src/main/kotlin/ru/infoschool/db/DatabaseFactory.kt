@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.SchemaUtils
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.inList
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.update
 import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
@@ -46,6 +47,26 @@ object DatabaseFactory {
                             }
                             used += assigned
                         }
+                    }
+                }
+
+            // Старые полностью автоматические решения могли оставаться в SUBMITTED,
+            // хотя участие куратора для них не требуется. Миграция идемпотентна.
+            val questionTypesBySubmission = (SubmissionAnswers innerJoin HomeworkQuestions)
+                .selectAll()
+                .groupBy { it[SubmissionAnswers.submissionId].value }
+                .mapValues { (_, rows) -> rows.map { it[HomeworkQuestions.type] } }
+            Submissions.selectAll()
+                .where { Submissions.status inList listOf(SubmissionStatus.SUBMITTED, SubmissionStatus.IN_REVIEW) }
+                .filter { row ->
+                    questionTypesBySubmission[row[Submissions.id].value]
+                        ?.let { types -> types.isNotEmpty() && types.none { it == QuestionType.TEXT_OPEN } } == true
+                }
+                .forEach { row ->
+                    Submissions.update({ Submissions.id eq row[Submissions.id] }) {
+                        it[status] = SubmissionStatus.GRADED
+                        it[grade] = row[Submissions.autoScore]
+                        it[gradedAt] = row[Submissions.submittedAt]
                     }
                 }
         }

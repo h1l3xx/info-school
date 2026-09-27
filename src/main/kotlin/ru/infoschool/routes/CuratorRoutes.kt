@@ -6,15 +6,18 @@ import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import ru.infoschool.db.Role
 import ru.infoschool.db.SubmissionStatus
 import ru.infoschool.models.ErrorResponse
 import ru.infoschool.models.FileLinkDto
 import ru.infoschool.models.ReviewRequest
+import ru.infoschool.models.UpdateAssignmentDeadlineRequest
 import ru.infoschool.security.requireRole
 import ru.infoschool.security.userPrincipal
 import ru.infoschool.services.HomeworkService
+import ru.infoschool.services.HomeworkActionException
 import ru.infoschool.storage.StorageService
 
 fun Route.curatorRoutes(
@@ -37,6 +40,26 @@ fun Route.curatorRoutes(
                     return@get
                 }
                 call.respond(homeworkService.submissionsOfAssignment(id))
+            }
+
+            put("/assignments/{id}/deadline") {
+                val id = call.parameters["id"]?.toLongOrNull()
+                    ?: return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id"))
+                val owner = homeworkService.assignmentOwner(id)
+                if (owner == null || owner.second != call.userPrincipal().userId) {
+                    return@put call.respond(HttpStatusCode.Forbidden, ErrorResponse("Задание не назначено этому куратору"))
+                }
+                val request = call.receive<UpdateAssignmentDeadlineRequest>()
+                val dueDate = request.dueDate?.let {
+                    runCatching { java.time.LocalDateTime.parse(it) }.getOrNull()
+                        ?: return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректная дата"))
+                }
+                try {
+                    homeworkService.updateAssignmentDeadline(id, call.userPrincipal().userId, dueDate)
+                    call.respond(HttpStatusCode.NoContent)
+                } catch (error: HomeworkActionException) {
+                    call.respond(HttpStatusCode.BadRequest, ErrorResponse(error.message))
+                }
             }
 
             /** Детали решения: ответы ученика, результаты автопроверки, эталонные ответы. */

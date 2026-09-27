@@ -35,19 +35,23 @@ export default function StudentAssignments() {
                     <tr key={a.id} style={overdue ? { background: "var(--danger-bg)" } : undefined}>
                       <td>
                         <span className="muted" style={{ marginRight: 6 }}>№{a.homeworkNumber}</span>{a.homeworkTitle}
+                        {a.correctionAvailable && (
+                          <span className="badge yellow" style={{ marginLeft: 8 }}>Доступна работа над ошибками</span>
+                        )}
                         {overdue && (
                           <span className="badge red" style={{ marginLeft: 8 }}>Просрочено</span>
                         )}
                       </td>
                       <td className="muted">
                         {a.dueDate ? new Date(a.dueDate).toLocaleDateString("ru-RU") : "—"}
+                        {a.dueDateOverride && <div>Индивидуальный срок</div>}
                       </td>
                       <td><StatusBadge status={a.status} /></td>
                       <td>{a.grade ?? "—"}</td>
                       <td style={{ textAlign: "right" }}>
                         <Link to={`/student/assignments/${a.id}/test`}>
                           <button className="small">
-                            {a.status === "NOT_SUBMITTED" ? "Выполнить" : "Открыть"}
+                            {a.correctionAvailable ? "Исправить ошибки" : a.status === "NOT_SUBMITTED" ? "Выполнить" : "Открыть"}
                           </button>
                         </Link>
                       </td>

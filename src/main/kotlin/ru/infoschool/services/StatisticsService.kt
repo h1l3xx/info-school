@@ -70,14 +70,14 @@ class StatisticsService(
                 }
         }
 
-        // Берем только последнее решение для каждого назначения
-        val latestSubmissions = submissions
+        // Доработки не улучшают статистику: учитываем первую попытку назначения.
+        val firstSubmissions = submissions
             .groupBy { it.second } // группируем по assignmentId
-            .mapValues { (_, subs) -> subs.maxByOrNull { it.fourth } } // берем последнее по времени
+            .mapValues { (_, subs) -> subs.minByOrNull { it.first } }
             .values
             .filterNotNull()
 
-        val completedSubmissions = latestSubmissions.filter {
+        val completedSubmissions = firstSubmissions.filter {
             it.third == SubmissionStatus.GRADED || it.third == SubmissionStatus.RETURNED
         }
 
@@ -87,7 +87,7 @@ class StatisticsService(
             (uniqueCompletedAssignments.toDouble() / totalAssignments) * 100
         } else 0.0
 
-        // % правильных ответов (только из последних решений)
+        // % правильных ответов (только из первых попыток)
         val allAnswers = dbQuery {
             SubmissionAnswers.selectAll()
                 .where { SubmissionAnswers.submissionId inList completedSubmissions.map { it.first } }
@@ -161,7 +161,7 @@ class StatisticsService(
 
         val totalAssignments = assignments.size
 
-        // 3. Получаем все решения студента через assignmentId и берем только последнее для каждого
+        // 3. Получаем решения студента; в статистику идёт только первая попытка.
         val submissions = dbQuery {
             Submissions.selectAll()
                 .where { Submissions.assignmentId inList assignments }
@@ -175,14 +175,13 @@ class StatisticsService(
                 }
         }
 
-        // Берем только последнее решение для каждого назначения
-        val latestSubmissions = submissions
+        val firstSubmissions = submissions
             .groupBy { it.second } // группируем по assignmentId
-            .mapValues { (_, subs) -> subs.maxByOrNull { it.fourth } } // берем последнее по времени
+            .mapValues { (_, subs) -> subs.minByOrNull { it.first } }
             .values
             .filterNotNull()
 
-        val completedSubmissions = latestSubmissions.filter {
+        val completedSubmissions = firstSubmissions.filter {
             it.third == SubmissionStatus.GRADED || it.third == SubmissionStatus.RETURNED
         }
 
@@ -192,7 +191,7 @@ class StatisticsService(
             (uniqueCompletedAssignments.toDouble() / totalAssignments) * 100
         } else 0.0
 
-        // 5. % правильных ответов (только из последних решений)
+        // 5. % правильных ответов (только из первых попыток)
         val allAnswers = dbQuery {
             SubmissionAnswers.selectAll()
                 .where { SubmissionAnswers.submissionId inList completedSubmissions.map { it.first } }
@@ -252,12 +251,7 @@ class StatisticsService(
                 query
             }
 
-            val allRows = filtered
-                .filter {
-                    val status = it[Submissions.status]
-                    status == SubmissionStatus.GRADED || status == SubmissionStatus.RETURNED
-                }
-                .map {
+            val allRows = filtered.map {
                     mapOf(
                         "homeworkId" to it[Homeworks.id].value,
                         "assignmentId" to it[Submissions.assignmentId].value,
@@ -267,18 +261,22 @@ class StatisticsService(
                         "autoMaxScore" to it[Submissions.autoMaxScore],
                         "grade" to it[Submissions.grade],
                         "title" to it[Homeworks.title],
-                        "topicId" to it[Homeworks.topicId]?.value
+                        "topicId" to it[Homeworks.topicId]?.value,
+                        "status" to it[Submissions.status],
                     )
                 }
 
-            // Группируем по assignmentId и берем только последнее решение для каждого назначения
-            val latestByAssignment = allRows
+            val firstByAssignment = allRows
                 .groupBy { it["assignmentId"] as Long }
-                .mapValues { (_, rows) -> rows.maxByOrNull { it["submittedAt"] as LocalDateTime }!! }
+                .mapValues { (_, rows) -> rows.minByOrNull { it["submissionId"] as Long }!! }
                 .values
+                .filter {
+                    val status = it["status"] as SubmissionStatus
+                    status == SubmissionStatus.GRADED || status == SubmissionStatus.RETURNED
+                }
 
-            // Теперь группируем по домашнему заданию и считаем средний ПРОЦЕНТ только последних попыток
-            latestByAssignment
+            // Сначала считаем процент первой попытки каждого ученика.
+            firstByAssignment
                 .groupBy { it["homeworkId"] as Long }
                 .map { (homeworkId, rows) ->
                     val firstRow = rows.first()
@@ -301,13 +299,13 @@ class StatisticsService(
                         studentScores.average()
                     } else 0.0
 
-                    val latestSubmission = rows.maxByOrNull { it["submittedAt"] as LocalDateTime }!!
+                    val latestFirstAttempt = rows.maxByOrNull { it["submittedAt"] as LocalDateTime }!!
 
                     HomeworkResultDto(
                         id = homeworkId,
                         homeworkTitle = firstRow["title"] as String,
                         score = avgScore.toInt().coerceIn(0, 100),
-                        submittedAt = (latestSubmission["submittedAt"] as LocalDateTime).toString(),
+                        submittedAt = (latestFirstAttempt["submittedAt"] as LocalDateTime).toString(),
                         topicId = firstRow["topicId"] as Long?,
                     )
                 }
@@ -335,38 +333,34 @@ class StatisticsService(
                 val totalAssignments = assignments.size
                 if (totalAssignments == 0) return@dbQuery null
 
-                // Получаем ВСЕ решения для этих назначений с их временем отправки
+                // Получаем все решения, затем оставляем первую попытку назначения.
                 val allSubmissions = Submissions.selectAll()
                     .where { Submissions.assignmentId inList assignments }
-                    .filter {
-                        val status = it[Submissions.status]
-                        status == SubmissionStatus.GRADED || status == SubmissionStatus.RETURNED
-                    }
                     .map {
-                        Triple(
+                        Quad(
                             it[Submissions.id].value,
                             it[Submissions.assignmentId].value,
-                            it[Submissions.submittedAt]
-                        ) to Pair(
-                            it[Submissions.id].value,
-                            it[Submissions.grade]
-                        )
+                            it[Submissions.status],
+                            it[Submissions.submittedAt],
+                        ) to it[Submissions.grade]
                     }
 
-                // Группируем по assignmentId и берем только последнее решение для каждого
-                val latestSubmissions = allSubmissions
+                val firstSubmissions = allSubmissions
                     .groupBy { it.first.second } // группируем по assignmentId
                     .mapValues { (_, subs) -> 
-                        subs.maxByOrNull { it.first.third }!!.second // берем последнее по времени
+                        subs.minByOrNull { it.first.first }!!
                     }
                     .values
+                    .filter {
+                        it.first.third == SubmissionStatus.GRADED || it.first.third == SubmissionStatus.RETURNED
+                    }
                     .toList()
 
-                val completedAssignments = latestSubmissions.size
+                val completedAssignments = firstSubmissions.size
 
-                // Получаем ответы только для последних решений
+                // Получаем ответы только первой попытки.
                 val answers = SubmissionAnswers.selectAll()
-                    .where { SubmissionAnswers.submissionId inList latestSubmissions.map { it.first } }
+                    .where { SubmissionAnswers.submissionId inList firstSubmissions.map { it.first.first } }
                     .map {
                         Pair(
                             it[SubmissionAnswers.isCorrect],
@@ -380,8 +374,8 @@ class StatisticsService(
                     (correctAnswers.toDouble() / totalAnswers) * 100
                 } else 0.0
 
-                val averageScore = if (latestSubmissions.isNotEmpty()) {
-                    latestSubmissions.mapNotNull { it.second?.toDouble() }.average()
+                val averageScore = if (firstSubmissions.isNotEmpty()) {
+                    firstSubmissions.mapNotNull { it.second?.toDouble() }.average()
                 } else 0.0
 
                 TopicStatsDto(
@@ -410,12 +404,7 @@ class StatisticsService(
                 query
             }
 
-            val allRows = filtered
-                .filter {
-                    val status = it[Submissions.status]
-                    status == SubmissionStatus.GRADED || status == SubmissionStatus.RETURNED
-                }
-                .map {
+            val allRows = filtered.map {
                     mapOf(
                         "submissionId" to it[Submissions.id].value,
                         "assignmentId" to it[Submissions.assignmentId].value,
@@ -424,15 +413,20 @@ class StatisticsService(
                         "autoMaxScore" to it[Submissions.autoMaxScore],
                         "grade" to it[Submissions.grade],
                         "submittedAt" to it[Submissions.submittedAt],
-                        "topicId" to it[Homeworks.topicId]?.value
+                        "topicId" to it[Homeworks.topicId]?.value,
+                        "status" to it[Submissions.status],
                     )
                 }
 
-            // Группируем по assignmentId и берем только последнее решение для каждого назначения
+            // Первая попытка остаётся источником статистики после всех доработок.
             allRows
                 .groupBy { it["assignmentId"] as Long }
-                .mapValues { (_, rows) -> rows.maxByOrNull { it["submittedAt"] as LocalDateTime }!! }
+                .mapValues { (_, rows) -> rows.minByOrNull { it["submissionId"] as Long }!! }
                 .values
+                .filter {
+                    val status = it["status"] as SubmissionStatus
+                    status == SubmissionStatus.GRADED || status == SubmissionStatus.RETURNED
+                }
                 .map { row ->
                     val autoScore = row["autoScore"] as Int
                     val autoMaxScore = row["autoMaxScore"] as Int
@@ -482,38 +476,34 @@ class StatisticsService(
                 val totalAssignments = assignments.size
                 if (totalAssignments == 0) return@dbQuery null
 
-                // Получаем ВСЕ решения для этих назначений с их временем отправки
+                // Получаем все решения, затем оставляем первую попытку назначения.
                 val allSubmissions = Submissions.selectAll()
                     .where { Submissions.assignmentId inList assignments }
-                    .filter {
-                        val status = it[Submissions.status]
-                        status == SubmissionStatus.GRADED || status == SubmissionStatus.RETURNED
-                    }
                     .map {
-                        Triple(
+                        Quad(
                             it[Submissions.id].value,
                             it[Submissions.assignmentId].value,
-                            it[Submissions.submittedAt]
-                        ) to Pair(
-                            it[Submissions.id].value,
-                            it[Submissions.grade]
-                        )
+                            it[Submissions.status],
+                            it[Submissions.submittedAt],
+                        ) to it[Submissions.grade]
                     }
 
-                // Группируем по assignmentId и берем только последнее решение для каждого
-                val latestSubmissions = allSubmissions
+                val firstSubmissions = allSubmissions
                     .groupBy { it.first.second } // группируем по assignmentId
                     .mapValues { (_, subs) -> 
-                        subs.maxByOrNull { it.first.third }!!.second // берем последнее по времени
+                        subs.minByOrNull { it.first.first }!!
                     }
                     .values
+                    .filter {
+                        it.first.third == SubmissionStatus.GRADED || it.first.third == SubmissionStatus.RETURNED
+                    }
                     .toList()
 
-                val completedAssignments = latestSubmissions.size
+                val completedAssignments = firstSubmissions.size
 
-                // Получаем ответы только для последних решений
+                // Получаем ответы только первой попытки.
                 val answers = SubmissionAnswers.selectAll()
-                    .where { SubmissionAnswers.submissionId inList latestSubmissions.map { it.first } }
+                    .where { SubmissionAnswers.submissionId inList firstSubmissions.map { it.first.first } }
                     .map {
                         Pair(
                             it[SubmissionAnswers.isCorrect],
@@ -527,8 +517,8 @@ class StatisticsService(
                     (correctAnswers.toDouble() / totalAnswers) * 100
                 } else 0.0
 
-                val averageScore = if (latestSubmissions.isNotEmpty()) {
-                    latestSubmissions.mapNotNull { it.second?.toDouble() }.average()
+                val averageScore = if (firstSubmissions.isNotEmpty()) {
+                    firstSubmissions.mapNotNull { it.second?.toDouble() }.average()
                 } else 0.0
 
                 TopicStatsDto(

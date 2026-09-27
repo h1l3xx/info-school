@@ -81,11 +81,19 @@ fun Route.studentRoutes(
                     call.respond(HttpStatusCode.Forbidden, ErrorResponse("Задание не назначено этому ученику"))
                     return@get
                 }
-                val homeworkId = homeworkService.assignmentHomeworkId(assignmentId)!!
-                val revision = homeworkService.currentAttemptRevision(assignmentId)
-                val details = homeworkService.homeworkDetails(homeworkId, revision)
+                val details = homeworkService.homeworkDetailsForAssignment(assignmentId)
                     ?: return@get call.respond(HttpStatusCode.NotFound, ErrorResponse("Задание не найдено"))
                 call.respond(details)
+            }
+
+            get("/assignments/{id}/attempt/availability") {
+                val assignmentId = call.parameters["id"]?.toLongOrNull()
+                    ?: return@get call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id"))
+                val owner = homeworkService.assignmentOwner(assignmentId)
+                if (owner == null || owner.first != call.userPrincipal().userId) {
+                    return@get call.respond(HttpStatusCode.Forbidden, ErrorResponse("Задание не назначено этому ученику"))
+                }
+                call.respond(homeworkService.attemptAvailability(assignmentId))
             }
 
             post("/assignments/{id}/attempt/start") {

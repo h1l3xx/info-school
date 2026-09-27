@@ -35,6 +35,7 @@ import ru.infoschool.models.AnswerRequest
 import ru.infoschool.models.AnswerResultDto
 import ru.infoschool.models.AssignmentDto
 import ru.infoschool.models.AttachmentDto
+import ru.infoschool.models.AttemptAvailabilityDto
 import ru.infoschool.models.AttemptStateDto
 import ru.infoschool.models.DraftSavedDto
 import ru.infoschool.models.HomeworkDetailsDto
@@ -105,6 +106,7 @@ class HomeworkService(
         submittedAt = row[Submissions.submittedAt].format(dateFormat),
         gradedAt = row[Submissions.gradedAt]?.format(dateFormat),
         hasFile = row[Submissions.fileKey] != null || hasAttachments,
+        isCorrection = row[Submissions.isCorrection],
     )
 
     // ---------- Создание и безопасное редактирование ДЗ ----------
@@ -393,6 +395,8 @@ class HomeworkService(
             .selectAll().where { condition }.map { row ->
                 val submission = latestSubmission[row[HomeworkAssignments.id].value]
                 val homeworkId = row[Homeworks.id].value
+                val baseDueDate = row[Homeworks.dueDate]
+                val dueDateOverride = row[HomeworkAssignments.dueDateOverride]
                 AssignmentDto(
                     id = row[HomeworkAssignments.id].value,
                     homeworkId = homeworkId,
@@ -404,7 +408,10 @@ class HomeworkService(
                     status = submission?.get(Submissions.status)?.name ?: "NOT_SUBMITTED",
                     grade = submission?.get(Submissions.grade),
                     maxScore = homeworkMaxScores[homeworkId],
-                    dueDate = row[Homeworks.dueDate]?.format(dateFormat),
+                    dueDate = (dueDateOverride ?: baseDueDate)?.format(dateFormat),
+                    baseDueDate = baseDueDate?.format(dateFormat),
+                    dueDateOverride = dueDateOverride?.format(dateFormat),
+                    correctionAvailable = isCorrectionAvailable(submission),
                 )
             }
     }
@@ -427,20 +434,93 @@ class HomeworkService(
             ?.get(HomeworkAssignments.homeworkId)?.value
     }
 
+    suspend fun homeworkDetailsForAssignment(assignmentId: Long): HomeworkDetailsDto? {
+        val data = dbQuery {
+            val assignment = HomeworkAssignments.selectAll()
+                .where { HomeworkAssignments.id eq assignmentId }
+                .singleOrNull() ?: return@dbQuery null
+            val homework = Homeworks.selectAll()
+                .where { Homeworks.id eq assignment[HomeworkAssignments.homeworkId].value }
+                .singleOrNull() ?: return@dbQuery null
+            val revision = SubmissionDrafts.selectAll()
+                .where { SubmissionDrafts.assignmentId eq assignmentId }.singleOrNull()
+                ?.get(SubmissionDrafts.homeworkRevision)
+            Triple(
+                homework[Homeworks.id].value,
+                revision,
+                effectiveDueDate(assignment, homework)?.format(dateFormat),
+            )
+        } ?: return null
+        return homeworkDetails(data.first, data.second)?.copy(dueDate = data.third)
+    }
+
+    suspend fun updateAssignmentDeadline(
+        assignmentId: Long,
+        curatorId: Long,
+        dueDateOverride: LocalDateTime?,
+    ): Boolean = dbQuery {
+        if (dueDateOverride != null && !dueDateOverride.isAfter(now())) {
+            throw HomeworkActionException(
+                HomeworkActionError.INVALID_PAYLOAD,
+                "Новый срок сдачи должен быть в будущем",
+            )
+        }
+        val assignment = HomeworkAssignments.selectAll()
+            .where { HomeworkAssignments.id eq assignmentId }
+            .singleOrNull() ?: return@dbQuery false
+        if (assignment[HomeworkAssignments.curatorId].value != curatorId) return@dbQuery false
+        val homework = Homeworks.selectAll()
+            .where { Homeworks.id eq assignment[HomeworkAssignments.homeworkId].value }
+            .singleOrNull() ?: return@dbQuery false
+        HomeworkAssignments.update({ HomeworkAssignments.id eq assignmentId }) {
+            it[HomeworkAssignments.dueDateOverride] = dueDateOverride
+        }
+
+        val draft = SubmissionDrafts.selectAll()
+            .where { SubmissionDrafts.assignmentId eq assignmentId }.singleOrNull()
+        if (draft != null && draft[SubmissionDrafts.timed]) {
+            val timerEnd = homework[Homeworks.durationMinutes]
+                ?.let { draft[SubmissionDrafts.startedAt].plusMinutes(it.toLong()) }
+            val effectiveDeadline = dueDateOverride ?: homework[Homeworks.dueDate]
+            val expiresAt = when {
+                timerEnd == null -> effectiveDeadline
+                effectiveDeadline == null -> timerEnd
+                else -> minOf(timerEnd, effectiveDeadline)
+            }
+            SubmissionDrafts.update({ SubmissionDrafts.id eq draft[SubmissionDrafts.id] }) {
+                it[SubmissionDrafts.expiresAt] = expiresAt
+            }
+        }
+        true
+    }
+
     // ---------- Черновик, автосохранение и таймер ----------
 
     suspend fun startAttempt(assignmentId: Long): AttemptStateDto {
         dbQuery {
             val (assignment, homework) = assignmentAndHomework(assignmentId)
-            val currentRevision = homework[Homeworks.revision]
             val existing = SubmissionDrafts.selectAll()
                 .where { SubmissionDrafts.assignmentId eq assignmentId }.singleOrNull()
             if (existing != null) return@dbQuery
 
-            validateCanStart(assignmentId, homework)
+            val decision = validateCanStart(assignmentId, assignment, homework)
+            val previousSubmissionId = decision.previousSubmission?.get(Submissions.id)?.value
+            val currentRevision = if (decision.isCorrection && previousSubmissionId != null) {
+                submissionRevision(previousSubmissionId) ?: homework[Homeworks.revision]
+            } else {
+                homework[Homeworks.revision]
+            }
+            val initialAnswers = if (decision.isCorrection && previousSubmissionId != null) {
+                SubmissionAnswers.selectAll()
+                    .where { SubmissionAnswers.submissionId eq previousSubmissionId }
+                    .map { AnswerRequest(it[SubmissionAnswers.questionId].value, it[SubmissionAnswers.answer]) }
+            } else emptyList()
+            val initialComment = if (decision.isCorrection) {
+                decision.previousSubmission?.get(Submissions.studentComment).orEmpty()
+            } else ""
             val startedAt = now()
             val byDuration = homework[Homeworks.durationMinutes]?.let { startedAt.plusMinutes(it.toLong()) }
-            val dueDate = homework[Homeworks.dueDate]
+            val dueDate = effectiveDueDate(assignment, homework)
             // A due date closes an ordinary homework, but must not auto-submit
             // a blank draft simply because the student once opened its form.
             val expiresAt = byDuration?.let { durationEnd ->
@@ -449,9 +529,10 @@ class HomeworkService(
             SubmissionDrafts.insert {
                 it[this.assignmentId] = assignment[HomeworkAssignments.id].value
                 it[homeworkRevision] = currentRevision
+                it[isCorrection] = decision.isCorrection
                 it[timed] = byDuration != null
-                it[answersJson] = "[]"
-                it[studentComment] = ""
+                it[answersJson] = encodeAnswers(initialAnswers)
+                it[studentComment] = initialComment
                 it[saveVersion] = 0
                 it[this.startedAt] = startedAt
                 it[this.expiresAt] = expiresAt
@@ -489,7 +570,7 @@ class HomeworkService(
             )
         }
         if (!draft[SubmissionDrafts.timed] &&
-            homework[Homeworks.dueDate]?.let { !now().isBefore(it) } == true
+            effectiveDueDate(assignment, homework)?.let { !now().isBefore(it) } == true
         ) {
             throw HomeworkActionException(HomeworkActionError.DEADLINE_PASSED, "Срок сдачи задания истёк")
         }
@@ -543,23 +624,84 @@ class HomeworkService(
         return assignment to homework
     }
 
-    private fun validateCanStart(assignmentId: Long, homework: ResultRow) {
+    private fun effectiveDueDate(assignment: ResultRow, homework: ResultRow): LocalDateTime? =
+        assignment[HomeworkAssignments.dueDateOverride] ?: homework[Homeworks.dueDate]
+
+    private fun latestSubmission(assignmentId: Long): ResultRow? = Submissions.selectAll()
+        .where { Submissions.assignmentId eq assignmentId }
+        .orderBy(Submissions.id, SortOrder.DESC)
+        .limit(1)
+        .singleOrNull()
+
+    private fun submissionRevision(submissionId: Long): Int? =
+        (SubmissionAnswers innerJoin HomeworkQuestions).selectAll()
+            .where { SubmissionAnswers.submissionId eq submissionId }
+            .limit(1)
+            .singleOrNull()
+            ?.get(HomeworkQuestions.revision)
+
+    private fun isCorrectionAvailable(submission: ResultRow?): Boolean {
+        submission ?: return false
+        if (submission[Submissions.status] == SubmissionStatus.RETURNED) return true
+        if (submission[Submissions.status] != SubmissionStatus.GRADED ||
+            submission[Submissions.autoScore] >= submission[Submissions.autoMaxScore]
+        ) return false
+        val types = (SubmissionAnswers innerJoin HomeworkQuestions).selectAll()
+            .where { SubmissionAnswers.submissionId eq submission[Submissions.id].value }
+            .map { it[HomeworkQuestions.type] }
+        return types.isNotEmpty() && types.none { it == QuestionType.TEXT_OPEN }
+    }
+
+    private data class StartDecision(
+        val isCorrection: Boolean,
+        val previousSubmission: ResultRow?,
+    )
+
+    private fun validateCanStart(
+        assignmentId: Long,
+        assignment: ResultRow,
+        homework: ResultRow,
+    ): StartDecision {
         val currentTime = now()
-        if (homework[Homeworks.dueDate]?.let { !currentTime.isBefore(it) } == true) {
+        if (effectiveDueDate(assignment, homework)?.let { !currentTime.isBefore(it) } == true) {
             throw HomeworkActionException(HomeworkActionError.DEADLINE_PASSED, "Срок сдачи задания истёк")
         }
-        val attempts = Submissions.selectAll().where { Submissions.assignmentId eq assignmentId }.count()
-        if (homework[Homeworks.maxAttempts]?.let { attempts >= it } == true) {
-            throw HomeworkActionException(HomeworkActionError.ATTEMPT_LIMIT, "Количество попыток исчерпано")
-        }
-        val hasPending = Submissions.selectAll().where {
-            (Submissions.assignmentId eq assignmentId) and
-                (Submissions.status inList listOf(SubmissionStatus.SUBMITTED, SubmissionStatus.IN_REVIEW))
-        }.any()
-        if (hasPending) {
+        val latest = latestSubmission(assignmentId)
+        if (latest?.get(Submissions.status) in listOf(SubmissionStatus.SUBMITTED, SubmissionStatus.IN_REVIEW)) {
             throw HomeworkActionException(
                 HomeworkActionError.ATTEMPT_ALREADY_PENDING,
                 "Предыдущая работа ещё находится на проверке",
+            )
+        }
+        if (isCorrectionAvailable(latest)) return StartDecision(true, latest)
+
+        val ordinaryAttempts = Submissions.selectAll().where {
+            (Submissions.assignmentId eq assignmentId) and (Submissions.isCorrection eq false)
+        }.count()
+        if (homework[Homeworks.maxAttempts]?.let { ordinaryAttempts >= it } == true) {
+            throw HomeworkActionException(HomeworkActionError.ATTEMPT_LIMIT, "Количество попыток исчерпано")
+        }
+        return StartDecision(false, latest)
+    }
+
+    suspend fun attemptAvailability(assignmentId: Long): AttemptAvailabilityDto = dbQuery {
+        val existing = SubmissionDrafts.selectAll()
+            .where { SubmissionDrafts.assignmentId eq assignmentId }.singleOrNull()
+        if (existing != null) {
+            return@dbQuery AttemptAvailabilityDto(
+                canStart = true,
+                isCorrection = existing[SubmissionDrafts.isCorrection],
+            )
+        }
+        try {
+            val (assignment, homework) = assignmentAndHomework(assignmentId)
+            val decision = validateCanStart(assignmentId, assignment, homework)
+            AttemptAvailabilityDto(canStart = true, isCorrection = decision.isCorrection)
+        } catch (error: HomeworkActionException) {
+            AttemptAvailabilityDto(
+                canStart = false,
+                reasonCode = error.reason.name,
+                reason = error.message,
             )
         }
     }
@@ -579,6 +721,7 @@ class HomeworkService(
         return AttemptStateDto(
             assignmentId = assignmentId,
             homeworkRevision = draft[SubmissionDrafts.homeworkRevision],
+            isCorrection = draft[SubmissionDrafts.isCorrection],
             startedAt = draft[SubmissionDrafts.startedAt].format(dateFormat),
             expiresAt = draft[SubmissionDrafts.expiresAt]?.format(dateFormat),
             serverNow = now().format(dateFormat),
@@ -603,7 +746,7 @@ class HomeworkService(
         val draft = (if (lockDraft) draftQuery.forUpdate() else draftQuery).singleOrNull()
             ?: throw HomeworkActionException(HomeworkActionError.ATTEMPT_NOT_STARTED, "Сначала начните работу")
         if (!draft[SubmissionDrafts.timed] &&
-            homework[Homeworks.dueDate]?.let { !now().isBefore(it) } == true
+            effectiveDueDate(assignment, homework)?.let { !now().isBefore(it) } == true
         ) {
             throw HomeworkActionException(HomeworkActionError.DEADLINE_PASSED, "Срок сдачи задания истёк")
         }
@@ -665,12 +808,12 @@ class HomeworkService(
     }
 
     suspend fun removeDraftAttachment(assignmentId: Long, attachmentId: Long): String? = dbQuery {
-        val (_, homework) = assignmentAndHomework(assignmentId)
+        val (assignment, homework) = assignmentAndHomework(assignmentId)
         val draft = SubmissionDrafts.selectAll()
             .where { SubmissionDrafts.assignmentId eq assignmentId }.singleOrNull()
             ?: return@dbQuery null
         if (!draft[SubmissionDrafts.timed] &&
-            homework[Homeworks.dueDate]?.let { !now().isBefore(it) } == true
+            effectiveDueDate(assignment, homework)?.let { !now().isBefore(it) } == true
         ) {
             throw HomeworkActionException(HomeworkActionError.DEADLINE_PASSED, "Срок сдачи задания истёк")
         }
@@ -711,6 +854,7 @@ class HomeworkService(
             }.orderBy(HomeworkQuestions.position).associateBy { it[HomeworkQuestions.id].value }
             val submissionId = createSubmission(
                 assignmentId = assignmentId,
+                isCorrection = draft[SubmissionDrafts.isCorrection],
                 answers = parseAnswers(draft[SubmissionDrafts.answersJson]),
                 comment = draft[SubmissionDrafts.studentComment],
                 questions = questions,
@@ -739,11 +883,10 @@ class HomeworkService(
         sizeBytes: Long? = null,
     ): SubmissionDetailsDto {
         val submissionId = dbQuery {
-            val (_, homework) = assignmentAndHomework(assignmentId)
+            val (assignment, homework) = assignmentAndHomework(assignmentId)
             val draft = SubmissionDrafts.selectAll()
                 .where { SubmissionDrafts.assignmentId eq assignmentId }.singleOrNull()
             val currentTime = now()
-            val revision = draft?.get(SubmissionDrafts.homeworkRevision) ?: homework[Homeworks.revision]
             if (homework[Homeworks.durationMinutes] != null && draft == null) {
                 val justFinalized = Submissions.selectAll()
                     .where { Submissions.assignmentId eq assignmentId }
@@ -759,15 +902,21 @@ class HomeworkService(
                 )
             }
 
+            val decision = if (draft == null) validateCanStart(assignmentId, assignment, homework) else null
+            val isCorrection = draft?.get(SubmissionDrafts.isCorrection) ?: decision!!.isCorrection
+            val previousSubmissionId = decision?.previousSubmission?.get(Submissions.id)?.value
+            val revision = draft?.get(SubmissionDrafts.homeworkRevision)
+                ?: if (isCorrection && previousSubmissionId != null) {
+                    submissionRevision(previousSubmissionId) ?: homework[Homeworks.revision]
+                } else homework[Homeworks.revision]
             val expired = draft?.get(SubmissionDrafts.expiresAt)?.let { !currentTime.isBefore(it) } == true
             if (draft != null && !draft[SubmissionDrafts.timed] &&
-                homework[Homeworks.dueDate]?.let { !currentTime.isBefore(it) } == true
+                effectiveDueDate(assignment, homework)?.let { !currentTime.isBefore(it) } == true
             ) {
                 throw HomeworkActionException(HomeworkActionError.DEADLINE_PASSED, "Срок сдачи задания истёк")
             }
             val effectiveAnswers = if (expired) parseAnswers(draft!![SubmissionDrafts.answersJson]) else answers
             val effectiveComment = if (expired) draft!![SubmissionDrafts.studentComment] else comment
-            if (draft == null) validateCanStart(assignmentId, homework)
 
             val questions = HomeworkQuestions.selectAll()
                 .where {
@@ -784,6 +933,7 @@ class HomeworkService(
             )
             val newSubmissionId = createSubmission(
                 assignmentId = assignmentId,
+                isCorrection = isCorrection,
                 answers = effectiveAnswers,
                 comment = effectiveComment,
                 questions = questions,
@@ -834,6 +984,7 @@ class HomeworkService(
 
     private fun createSubmission(
         assignmentId: Long,
+        isCorrection: Boolean,
         answers: List<AnswerRequest>,
         comment: String,
         questions: Map<Long, ResultRow>,
@@ -865,15 +1016,21 @@ class HomeworkService(
             }
         }
         val submittedAt = now()
+        val fullyAutomatic = checked.isNotEmpty() && checked.none { it.isCorrect == null }
         val submissionId = Submissions.insertAndGetId {
             it[this.assignmentId] = assignmentId
+            it[this.isCorrection] = isCorrection
             it[this.fileKey] = fileKey
             it[this.contentType] = contentType
             it[this.sizeBytes] = sizeBytes
             it[studentComment] = comment
-            it[status] = SubmissionStatus.SUBMITTED
+            it[status] = if (fullyAutomatic) SubmissionStatus.GRADED else SubmissionStatus.SUBMITTED
             it[this.autoScore] = autoScore
             it[autoMaxScore] = autoMax
+            if (fullyAutomatic) {
+                it[grade] = autoScore
+                it[gradedAt] = submittedAt
+            }
             it[this.submittedAt] = submittedAt
         }.value
         checked.forEach { answer ->

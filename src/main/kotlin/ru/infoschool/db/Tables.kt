@@ -130,6 +130,8 @@ object HomeworkAssignments : LongIdTable("homework_assignments") {
     val homeworkId = reference("homework_id", Homeworks)
     val studentId = reference("student_id", Users)
     val curatorId = reference("curator_id", Users)
+    /** Индивидуальный срок ученика; при наличии заменяет общий срок ДЗ. */
+    val dueDateOverride = datetime("due_date_override").nullable()
     val assignedAt = datetime("assigned_at")
 
     init {
@@ -139,6 +141,8 @@ object HomeworkAssignments : LongIdTable("homework_assignments") {
 
 object Submissions : LongIdTable("submissions") {
     val assignmentId = reference("assignment_id", HomeworkAssignments)
+    /** Доработки не расходуют лимит обычных попыток и не меняют учебную статистику. */
+    val isCorrection = bool("is_correction").default(false)
 
     /** Приложенный файл — опционален, основное содержимое решения — ответы на вопросы. */
     val fileKey = varchar("file_key", 512).nullable()
@@ -165,6 +169,8 @@ object Submissions : LongIdTable("submissions") {
 object SubmissionDrafts : LongIdTable("submission_drafts") {
     val assignmentId = reference("assignment_id", HomeworkAssignments).uniqueIndex()
     val homeworkRevision = integer("homework_revision")
+    /** Тип попытки фиксируется при старте, даже если статус предыдущей работы изменится. */
+    val isCorrection = bool("is_correction").default(false)
     /** Настройка таймера фиксируется в момент старта попытки. */
     val timed = bool("timed").default(false)
     val answersJson = text("answers_json").default("[]")
