@@ -165,12 +165,17 @@ fun Application.module() {
         get("/health") {
             call.respond(mapOf("status" to "ok"))
         }
+        readinessRoute(mapOf(
+            "postgres" to { DatabaseFactory.isReady() },
+            "redis" to { redis.isReady() },
+            "storage" to { storage.isReady() },
+        ))
         route("/api") {
             authRoutes(config, jwtService, redis, userService)
             authenticate("jwt") {
                 commonRoutes(courseService, homeworkService, userService)
                 topicRoutes(topicService)
-                statisticsRoutes(statisticsService)
+                statisticsRoutes(statisticsService, userService)
                 adminRoutes(config, userService, courseService, homeworkService, statsService, storage)
                 curatorRoutes(homeworkService, storage)
                 studentRoutes(config, courseService, homeworkService, statsService, storage)
@@ -182,5 +187,6 @@ fun Application.module() {
     monitor.subscribe(io.ktor.server.application.ApplicationStopped) {
         expiredDraftJob.cancel()
         redis.close()
+        DatabaseFactory.close()
     }
 }

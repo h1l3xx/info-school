@@ -8,9 +8,11 @@ import java.time.Duration
 
 @OptIn(io.lettuce.core.ExperimentalLettuceCoroutinesApi::class)
 class RedisService(uri: String) {
-    private val client: RedisClient = RedisClient.create(uri)
+    private val client: RedisClient = RedisClient.create(uri).apply { setDefaultTimeout(Duration.ofSeconds(2)) }
     private val connection = client.connect()
     private val commands: RedisCoroutinesCommands<String, String> = connection.coroutines()
+
+    suspend fun isReady(): Boolean = commands.ping() == "PONG"
 
     // ---------- Сессии (refresh-токены) ----------
 

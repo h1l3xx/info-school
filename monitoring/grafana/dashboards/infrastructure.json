@@ -5,19 +5,19 @@
   "tags": ["infrastructure", "production"],
   "timezone": "browser",
   "schemaVersion": 41,
-  "version": 1,
+  "version": 2,
   "refresh": "30s",
   "time": {"from": "now-6h", "to": "now"},
   "panels": [
     {
-      "id": 1, "title": "Сайт доступен", "type": "stat", "gridPos": {"x": 0, "y": 0, "w": 6, "h": 4},
+      "id": 1, "title": "Сервис готов (PostgreSQL / Redis / MinIO)", "type": "stat", "gridPos": {"x": 0, "y": 0, "w": 6, "h": 4},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "targets": [{"refId": "A", "expr": "probe_success{job=\"site\"}"}],
       "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "background", "graphMode": "area", "textMode": "auto"},
       "fieldConfig": {"defaults": {"mappings": [{"type": "value", "options": {"0": {"text": "НЕДОСТУПЕН", "color": "red"}, "1": {"text": "ДОСТУПЕН", "color": "green"}}}], "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}}, "overrides": []}
     },
     {
-      "id": 2, "title": "Внешняя задержка /health", "type": "stat", "gridPos": {"x": 6, "y": 0, "w": 6, "h": 4},
+      "id": 2, "title": "Внешняя задержка /ready (не API)", "type": "stat", "gridPos": {"x": 6, "y": 0, "w": 6, "h": 4},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "targets": [{"refId": "A", "expr": "probe_duration_seconds{job=\"site\"}"}],
       "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "value", "graphMode": "area"},
@@ -38,21 +38,21 @@
       "fieldConfig": {"defaults": {"unit": "percent", "decimals": 1, "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "yellow", "value": 75}, {"color": "red", "value": 90}]}}, "overrides": []}
     },
     {
-      "id": 5, "title": "HTTP latency p50 / p95 / p99", "type": "timeseries", "gridPos": {"x": 0, "y": 4, "w": 12, "h": 8},
+      "id": 5, "description": "Только /api. Без трафика нет значения, а не искусственный ноль.", "title": "API latency p50 / p95 / p99", "type": "timeseries", "gridPos": {"x": 0, "y": 4, "w": 12, "h": 8},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "targets": [
-        {"refId": "A", "expr": "histogram_quantile(0.50, sum by (le) (rate(ktor_http_server_requests_seconds_bucket{job=\"backend\",route!=\"/metrics\"}[5m])))", "legendFormat": "p50"},
-        {"refId": "B", "expr": "histogram_quantile(0.95, sum by (le) (rate(ktor_http_server_requests_seconds_bucket{job=\"backend\",route!=\"/metrics\"}[5m])))", "legendFormat": "p95"},
-        {"refId": "C", "expr": "histogram_quantile(0.99, sum by (le) (rate(ktor_http_server_requests_seconds_bucket{job=\"backend\",route!=\"/metrics\"}[5m])))", "legendFormat": "p99"}
+        {"refId": "A", "expr": "histogram_quantile(0.50, sum by (le) (rate(ktor_http_server_requests_seconds_bucket{job=\"backend\",route=~\"/api/.*\"}[5m]))) and on() (sum(rate(ktor_http_server_requests_seconds_count{job=\"backend\",route=~\"/api/.*\"}[5m])) > 0)", "legendFormat": "p50"},
+        {"refId": "B", "expr": "histogram_quantile(0.95, sum by (le) (rate(ktor_http_server_requests_seconds_bucket{job=\"backend\",route=~\"/api/.*\"}[5m]))) and on() (sum(rate(ktor_http_server_requests_seconds_count{job=\"backend\",route=~\"/api/.*\"}[5m])) > 0)", "legendFormat": "p95"},
+        {"refId": "C", "expr": "histogram_quantile(0.99, sum by (le) (rate(ktor_http_server_requests_seconds_bucket{job=\"backend\",route=~\"/api/.*\"}[5m]))) and on() (sum(rate(ktor_http_server_requests_seconds_count{job=\"backend\",route=~\"/api/.*\"}[5m])) > 0)", "legendFormat": "p99"}
       ],
       "fieldConfig": {"defaults": {"unit": "s", "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 15, "showPoints": "never"}}, "overrides": []}
     },
     {
-      "id": 6, "title": "HTTP запросы и ошибки", "type": "timeseries", "gridPos": {"x": 12, "y": 4, "w": 12, "h": 8},
+      "id": 6, "title": "API запросы и ошибки", "type": "timeseries", "gridPos": {"x": 12, "y": 4, "w": 12, "h": 8},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "targets": [
-        {"refId": "A", "expr": "sum(rate(ktor_http_server_requests_seconds_count{job=\"backend\",route!=\"/metrics\"}[5m]))", "legendFormat": "все / с"},
-        {"refId": "B", "expr": "sum(rate(ktor_http_server_requests_seconds_count{job=\"backend\",status=~\"5..\"}[5m]))", "legendFormat": "5xx / с"}
+        {"refId": "A", "expr": "sum(rate(ktor_http_server_requests_seconds_count{job=\"backend\",route=~\"/api/.*\"}[5m])) or (0 * max(up{job=\"backend\"} == 1))", "legendFormat": "все / с"},
+        {"refId": "B", "expr": "sum(rate(ktor_http_server_requests_seconds_count{job=\"backend\",route=~\"/api/.*\",status=~\"5..\"}[5m])) or (0 * max(up{job=\"backend\"} == 1))", "legendFormat": "5xx / с"}
       ],
       "fieldConfig": {"defaults": {"unit": "reqps", "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 15, "showPoints": "never"}}, "overrides": []}
     },
@@ -63,9 +63,9 @@
       "fieldConfig": {"defaults": {"unit": "percent", "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never"}}, "overrides": []}
     },
     {
-      "id": 8, "title": "Диск сервера · чтение / запись", "type": "timeseries", "gridPos": {"x": 12, "y": 12, "w": 12, "h": 8},
+      "id": 8, "description": "Не суммируется RAID с его физическими дисками. md — логический I/O, sd/nvme — физический.", "title": "Дисковый I/O · отдельно по устройствам", "type": "timeseries", "gridPos": {"x": 12, "y": 12, "w": 12, "h": 8},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
-      "targets": [{"refId": "A", "expr": "sum(rate(node_disk_read_bytes_total{job=\"node\",device!~\"loop.*|ram.*\"}[5m]))", "legendFormat": "чтение"}, {"refId": "B", "expr": "sum(rate(node_disk_written_bytes_total{job=\"node\",device!~\"loop.*|ram.*\"}[5m]))", "legendFormat": "запись"}],
+      "targets": [{"refId": "A", "expr": "rate(node_disk_read_bytes_total{job=\"node\",device!~\"loop.*|ram.*\"}[5m])", "legendFormat": "{{device}} · чтение"}, {"refId": "B", "expr": "rate(node_disk_written_bytes_total{job=\"node\",device!~\"loop.*|ram.*\"}[5m])", "legendFormat": "{{device}} · запись"}],
       "fieldConfig": {"defaults": {"unit": "Bps", "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never"}}, "overrides": []}
     },
     {
@@ -93,9 +93,9 @@
       "fieldConfig": {"defaults": {"unit": "bytes", "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 15}}, "overrides": []}
     },
     {
-      "id": 13, "title": "Состояние компонентов", "type": "timeseries", "gridPos": {"x": 8, "y": 27, "w": 16, "h": 7},
+      "id": 13, "title": "Доступность exporters и подключений БД", "type": "timeseries", "gridPos": {"x": 8, "y": 27, "w": 16, "h": 7},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
-      "targets": [{"refId": "A", "expr": "up{job=~\"backend|node|postgres|redis|prometheus\"}", "legendFormat": "{{job}}"}],
+      "targets": [{"refId":"A","expr":"up{job=~\"backend|node|postgres|redis|prometheus\"}","legendFormat":"{{job}} · exporter"},{"refId":"B","expr":"pg_up{job=\"postgres\"}","legendFormat":"PostgreSQL · подключение"},{"refId":"C","expr":"redis_up{job=\"redis\"}","legendFormat":"Redis · подключение"}],
       "fieldConfig": {"defaults": {"min": 0, "max": 1, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 0}}, "overrides": []}
     }
   ]

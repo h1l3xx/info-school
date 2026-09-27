@@ -35,7 +35,9 @@ val RoleAuthorization = createRouteScopedPlugin("RoleAuthorization", ::RoleAutho
     on(AuthenticationChecked) { call ->
         val roleName = call.principal<JWTPrincipal>()?.payload?.getClaim("role")?.asString()
         val role = roleName?.let { name -> runCatching { Role.valueOf(name) }.getOrNull() }
-        if (role == null || role !in allowed) {
+        if (roleName == null) {
+            call.respond(HttpStatusCode.Unauthorized, ErrorResponse("Требуется авторизация"))
+        } else if (role == null || role !in allowed) {
             call.respond(HttpStatusCode.Forbidden, ErrorResponse("Недостаточно прав"))
         }
     }
@@ -47,6 +49,8 @@ val RoleAuthorization = createRouteScopedPlugin("RoleAuthorization", ::RoleAutho
  */
 fun Route.requireRole(vararg roles: Role, build: Route.() -> Unit): Route {
     val route = createChild(object : RouteSelector() {
+        // Stable, transparent selector: don't put object identity hashes in metric labels.
+        override fun toString() = ""
         override suspend fun evaluate(context: RoutingResolveContext, segmentIndex: Int) =
             RouteSelectorEvaluation.Transparent
     })

@@ -5,6 +5,7 @@ import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.SchemaUtils
 import org.jetbrains.exposed.sql.insertAndGetId
 import org.jetbrains.exposed.sql.transactions.transaction
+import org.jetbrains.exposed.sql.transactions.TransactionManager
 import ru.infoschool.db.CourseEnrollments
 import ru.infoschool.db.Courses
 import ru.infoschool.db.HomeworkAssignments
@@ -47,11 +48,12 @@ class HomeworkServiceTest {
 
     @BeforeTest
     fun setUp() {
-        Database.connect(
+        val database = Database.connect(
             url = "jdbc:h2:mem:homework-${System.nanoTime()};MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
             driver = "org.h2.Driver",
         )
-        transaction {
+        TransactionManager.defaultDatabase = database
+        transaction(database) {
             SchemaUtils.create(
                 Users, ParentStudents, CuratorStudents, Courses, CourseEnrollments, Lectures, Topics,
                 Homeworks, HomeworkQuestions, HomeworkAssignments, Submissions, SubmissionAnswers,
@@ -207,7 +209,7 @@ class HomeworkServiceTest {
         assertEquals(0.0, statistics.correctAnswersRate)
         assertEquals(100.0, statistics.completionRate)
         assertEquals(1, statistics.trialHistory.size)
-        assertEquals(0, statistics.trialHistory.single().score)
+        assertEquals(0.0, statistics.trialHistory.single().score)
     }
 
     @Test

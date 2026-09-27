@@ -51,7 +51,8 @@ export default function AdminCuratorDetail() {
         )}
       </div>
 
-      <h2>Статистика работы</h2>
+      <h2>Текущие статусы назначений</h2>
+      <p className="muted">По последним попыткам, включая автопроверку. Это не количество ручных проверок куратора.</p>
       <div className="stats-grid">
         <div className="stat">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ marginBottom: 8, opacity: 0.5 }}>
@@ -74,7 +75,7 @@ export default function AdminCuratorDetail() {
             <polyline points="20 6 9 17 4 12" />
           </svg>
           <div className="value">{detail.gradedSubmissions}</div>
-          <div className="label">Проверено</div>
+          <div className="label">Оценено (включая автоматически)</div>
         </div>
       </div>
 

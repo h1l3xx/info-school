@@ -31,6 +31,7 @@ data class UpdateUserRequest(
     val password: String? = null,
     val active: Boolean? = null,
     val targetScore: Int? = null,
+    val clearTargetScore: Boolean = false,
 )
 
 @Serializable
@@ -398,21 +399,36 @@ data class TopicRequest(
 data class HomeworkResultDto(
     val id: Long,
     val homeworkTitle: String,
-    val score: Int,
+    /** Процент от полного максимума исторической версии ДЗ, без округления. */
+    val score: Double,
     val submittedAt: String,
     val topicId: Long?,
+    val assessedAssignments: Int = 1,
 )
 
 @Serializable
 data class StudentStatisticsDto(
     val averageTrialScore: Double?,
     val completionRate: Double,
-    val correctAnswersRate: Double,
+    /** Доля набранных баллов в проверенных ответах первой попытки, включая открытые. */
+    val correctAnswersRate: Double?,
     val weakestTopic: TopicStatsDto?,
     val strongestTopic: TopicStatsDto?,
     val topicStats: List<TopicStatsDto>,
     val trialHistory: List<HomeworkResultDto>,
     val targetScore: Int?,
+    val totalAssignments: Int = 0,
+    val submittedAssignments: Int = 0,
+    val gradedAssignments: Int = 0,
+    val pendingAssignments: Int = 0,
+    val returnedAssignments: Int = 0,
+    val overdueAssignments: Int = 0,
+    val assessedAssignments: Int = 0,
+    val evaluatedAnswers: Int = 0,
+    val dueAssignments: Int = 0,
+    val dueCompletionRate: Double? = null,
+    val onTimeRate: Double? = null,
+    val unthemedAssignments: Int = 0,
 )
 
 @Serializable
@@ -420,8 +436,10 @@ data class TopicStatsDto(
     val topic: TopicDto,
     val totalAssignments: Int,
     val completedAssignments: Int,
-    val averageScore: Double,
-    val correctRate: Double,
+    val averageScore: Double?,
+    val correctRate: Double?,
+    val evaluatedAnswers: Int = 0,
+    val assessedAssignments: Int = 0,
 )
 
 @Serializable

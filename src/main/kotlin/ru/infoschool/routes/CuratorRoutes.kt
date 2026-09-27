@@ -111,7 +111,7 @@ fun Route.curatorRoutes(
                 if (homeworkService.review(id, call.userPrincipal().userId, req)) {
                     call.respond(HttpStatusCode.NoContent)
                 } else {
-                    call.respond(HttpStatusCode.BadRequest, ErrorResponse("Ошибка проверки: решение не найдено, нет доступа или баллы превышают максимум вопроса"))
+                    call.respond(HttpStatusCode.BadRequest, ErrorResponse("Проверьте доступ, баллы и список вопросов. Для статуса «Оценено» нужны оценки всех открытых вопросов; итог рассчитывается сервером."))
                 }
             }
         }

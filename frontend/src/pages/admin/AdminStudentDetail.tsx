@@ -10,8 +10,8 @@ function StatsGrid({ stats }: { stats: StudentStats }) {
     ["Курсов", stats.enrolledCourses],
     ["Назначено заданий", stats.assignedHomeworks],
     ["Сдано", stats.submittedHomeworks],
-    ["Проверено", stats.gradedHomeworks],
-    ["Средняя оценка", stats.averageGrade != null ? stats.averageGrade.toFixed(1) : "—"],
+    ["Оценено (последние попытки)", stats.gradedHomeworks],
+    ["Средний результат первых ДЗ", stats.averageGrade != null ? `${stats.averageGrade.toFixed(1)}%` : "—"],
   ];
   return (
     <div className="stats-grid">
@@ -88,10 +88,14 @@ export default function AdminStudentDetail() {
   async function updateTargetScore() {
     setError(null);
     setSuccess(null);
+    if (targetScore !== "" && (!Number.isInteger(Number(targetScore)) || Number(targetScore) < 0 || Number(targetScore) > 100)) {
+      setError("Цель ЕГЭ должна быть целым числом от 0 до 100");
+      return;
+    }
     try {
       await api(`/api/admin/users/${id}`, {
         method: "PUT",
-        body: { targetScore: targetScore ? Number(targetScore) : null },
+        body: { targetScore: targetScore !== "" ? Number(targetScore) : null, clearTargetScore: targetScore === "" },
       });
       setSuccess("Целевой балл обновлён");
       load();
@@ -119,7 +123,7 @@ export default function AdminStudentDetail() {
         <div><strong>ID:</strong> {detail.student.id}</div>
       </div>
 
-      <h2>Целевой балл</h2>
+      <h2>Цель ЕГЭ</h2>
       <div className="card">
         <label>Целевой балл для студента (0-100)</label>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
@@ -135,7 +139,7 @@ export default function AdminStudentDetail() {
           <button onClick={updateTargetScore} style={{ minWidth: "120px" }}>Сохранить</button>
         </div>
         <p className="muted" style={{ marginTop: 8, fontSize: "14px" }}>
-          Целевой балл отображается на графиках статистики студента
+          Цель ЕГЭ показывается отдельно: баллы ЕГЭ и проценты ДЗ имеют разные шкалы. Пустое поле убирает цель.
         </p>
       </div>
 

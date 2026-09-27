@@ -26,6 +26,13 @@ class StorageService(private val config: S3Config) : HomeworkStorage {
         .endpoint(config.endpoint)
         .credentials(config.accessKey, config.secretKey)
         .build()
+    // Separate bounded client: readiness must not shorten timeouts of large uploads.
+    private val readinessClient = MinioClient.builder().endpoint(config.endpoint)
+        .credentials(config.accessKey, config.secretKey).build().apply { setTimeout(1_000, 1_000, 1_000) }
+
+    suspend fun isReady(): Boolean = withContext(Dispatchers.IO) {
+        readinessClient.bucketExists(BucketExistsArgs.builder().bucket(config.bucketSubmissions).build())
+    }
 
     val lecturesBucket get() = config.bucketLectures
     override val submissionsBucket get() = config.bucketSubmissions

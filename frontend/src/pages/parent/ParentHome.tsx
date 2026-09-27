@@ -1,45 +1,28 @@
 import { useEffect, useState } from "react";
-import { api } from "../../api";
+import { useApiResource } from "../../hooks/useApiResource";
+import { StatisticsSummary, TopicStrength } from "../../components/StatisticsSummary";
 import { Assignment, StudentStatistics, User } from "../../types";
 import { Empty, ErrorAlert, StatusBadge } from "../../components/ui";
 import { isOverdue } from "../../utils/date";
 import { HomeworkProgressChart, TopicPerformanceChart } from "../../components/charts";
 
 export default function ParentHome() {
-  const [children, setChildren] = useState<User[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
-  const [stats, setStats] = useState<StudentStatistics | null>(null);
-  const [assignments, setAssignments] = useState<Assignment[]>([]);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    api<User[]>("/api/parent/children")
-      .then((list) => {
-        setChildren(list);
-        if (list.length > 0) setSelected(list[0].id);
-      })
-      .catch((e) => setError(e instanceof Error ? e.message : "Ошибка"));
-  }, []);
-
-  useEffect(() => {
-    if (selected == null) return;
-    Promise.all([
-      api<StudentStatistics>(`/api/statistics/student/${selected}`),
-      api<Assignment[]>(`/api/parent/children/${selected}/assignments`),
-    ])
-      .then(([st, asg]) => {
-        setStats(st);
-        setAssignments(asg);
-      })
-      .catch((e) => setError(e instanceof Error ? e.message : "Ошибка"));
-  }, [selected]);
+  const childrenResource = useApiResource<User[]>("/api/parent/children");
+  const children = childrenResource.data ?? [];
+  useEffect(() => { if (selected === null && children.length > 0) setSelected(children[0].id); }, [children, selected]);
+  const statsResource = useApiResource<StudentStatistics>(selected === null ? null : `/api/statistics/student/${selected}`);
+  const assignmentResource = useApiResource<Assignment[]>(selected === null ? null : `/api/parent/children/${selected}/assignments`);
+  const stats = statsResource.data;
+  const assignments = assignmentResource.data ?? [];
+  const error = childrenResource.error ?? statsResource.error ?? assignmentResource.error;
 
   return (
     <>
       <h1>Успеваемость ребёнка</h1>
       <ErrorAlert message={error} />
 
-      {children.length === 0 ? (
+      {childrenResource.loading ? <div className="muted" role="status">Загрузка…</div> : children.length === 0 ? (
         <div className="card"><Empty text="За вами не закреплено ни одного ученика" /></div>
       ) : (
         <>
@@ -54,57 +37,19 @@ export default function ParentHome() {
             </div>
           )}
 
+          {statsResource.loading && <div className="muted" role="status">Загрузка статистики…</div>}
           {stats && (
             <>
               <h2>{children.find((c) => c.id === selected)?.fullName}</h2>
 
-              {/* Overall Summary */}
-              <div className="stats-summary">
-                <div className="summary-card">
-                  <div className="value">{stats.averageTrialScore?.toFixed(0) ?? "—"}</div>
-                  <div className="label">Средний балл пробников</div>
-                </div>
-                <div className="summary-card">
-                  <div className="value">{stats.completionRate.toFixed(0)}%</div>
-                  <div className="label">Выполнение ДЗ</div>
-                </div>
-                <div className="summary-card">
-                  <div className="value">{stats.correctAnswersRate.toFixed(0)}%</div>
-                  <div className="label">Правильные ответы</div>
-                </div>
-                {stats.targetScore && (
-                  <div className="summary-card">
-                    <div className="value" style={{ color: "var(--success)" }}>{stats.targetScore}</div>
-                    <div className="label">Целевой балл</div>
-                  </div>
-                )}
-              </div>
-
-              {/* Weakest and Strongest Topics */}
-              {(stats.weakestTopic || stats.strongestTopic) && (
-                <div className="weak-strong">
-                  {stats.weakestTopic && (
-                    <div className="topic-badge weak">
-                      <div className="topic-label">Слабая тема</div>
-                      <div className="topic-name">{stats.weakestTopic.topic.name}</div>
-                      <div className="topic-score">{stats.weakestTopic.correctRate.toFixed(0)}%</div>
-                    </div>
-                  )}
-                  {stats.strongestTopic && (
-                    <div className="topic-badge strong">
-                      <div className="topic-label">Сильная тема</div>
-                      <div className="topic-name">{stats.strongestTopic.topic.name}</div>
-                      <div className="topic-score">{stats.strongestTopic.correctRate.toFixed(0)}%</div>
-                    </div>
-                  )}
-                </div>
-              )}
+              <StatisticsSummary stats={stats} />
+              <TopicStrength stats={stats} />
 
               {/* Homework Progress Chart */}
               {stats.trialHistory.length > 0 && (
                 <div>
                   <h3 className="chart-title">Динамика домашних заданий</h3>
-                  <HomeworkProgressChart data={stats.trialHistory} targetScore={stats.targetScore} />
+                  <HomeworkProgressChart data={stats.trialHistory} />
                 </div>
               )}
 
@@ -119,6 +64,7 @@ export default function ParentHome() {
           )}
 
           <h2>Домашние задания</h2>
+          {assignmentResource.loading && <div className="muted" role="status">Загрузка заданий…</div>}
           <div className="card" style={{ padding: 0 }}>
             {assignments.length === 0 ? (
               <Empty text="Заданий пока нет" />
@@ -148,12 +94,7 @@ export default function ParentHome() {
                               if (a.grade == null) return "—";
                               if (a.maxScore == null) return `${a.grade} баллов`;
                               
-                              // Если grade > maxScore, значит это старый процент (0-100), преобразуем обратно
-                              const actualGrade = a.grade > a.maxScore 
-                                ? Math.round((a.grade * a.maxScore) / 100)
-                                : a.grade;
-                              
-                              return `${actualGrade} / ${a.maxScore} баллов`;
+                              return `${a.grade} / ${a.maxScore} баллов`;
                             })()}
                           </td>
                         </tr>

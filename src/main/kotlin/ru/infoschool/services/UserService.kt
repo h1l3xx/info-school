@@ -45,6 +45,7 @@ class UserService {
     }
 
     suspend fun create(req: CreateUserRequest): UserDto {
+        require(req.targetScore == null || req.targetScore in 0..100) { "Цель ЕГЭ должна быть от 0 до 100" }
         val role = Role.valueOf(req.role.uppercase())
         val hash = PasswordService.hash(req.password)
         val id = dbQuery {
@@ -61,11 +62,13 @@ class UserService {
     }
 
     suspend fun update(id: Long, req: UpdateUserRequest): Boolean = dbQuery {
+        require(req.targetScore == null || req.targetScore in 0..100) { "Цель ЕГЭ должна быть от 0 до 100" }
         Users.update({ Users.id eq id }) {
             req.fullName?.let { name -> it[fullName] = name }
             req.password?.let { pwd -> it[passwordHash] = PasswordService.hash(pwd) }
             req.active?.let { a -> it[active] = a }
             req.targetScore?.let { ts -> it[targetScore] = ts }
+            if (req.clearTargetScore) it[targetScore] = null
         } > 0
     }
 
@@ -149,6 +152,14 @@ class UserService {
         ParentStudents.selectAll()
             .where { (ParentStudents.parentId eq parentId) and (ParentStudents.studentId eq studentId) }
             .any()
+    }
+
+    suspend fun isCuratorOf(curatorId: Long, studentId: Long): Boolean = dbQuery {
+        CuratorStudents.selectAll().where {
+            (CuratorStudents.curatorId eq curatorId) and (CuratorStudents.studentId eq studentId)
+        }.any() || HomeworkAssignments.selectAll().where {
+            (HomeworkAssignments.curatorId eq curatorId) and (HomeworkAssignments.studentId eq studentId)
+        }.any()
     }
 
     suspend fun assignCurator(studentId: Long, curatorId: Long): Boolean = dbQuery {

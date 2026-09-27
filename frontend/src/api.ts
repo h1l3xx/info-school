@@ -43,7 +43,7 @@ async function refreshTokens(): Promise<boolean> {
 /** Универсальный запрос: JSON, JWT в заголовке, авто-refresh при 401. */
 export async function api<T>(
   path: string,
-  options: { method?: string; body?: unknown } = {},
+  options: { method?: string; body?: unknown; signal?: AbortSignal } = {},
   retry = true,
 ): Promise<T> {
   const headers: Record<string, string> = {};
@@ -52,6 +52,7 @@ export async function api<T>(
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
 
   const res = await fetch(path, {
+    signal: options.signal,
     method: options.method ?? "GET",
     headers,
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,

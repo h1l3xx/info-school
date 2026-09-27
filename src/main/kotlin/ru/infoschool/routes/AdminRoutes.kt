@@ -52,6 +52,9 @@ fun Route.adminRoutes(
                 }
                 post {
                     val req = call.receive<CreateUserRequest>()
+                    if (req.targetScore != null && req.targetScore !in 0..100) {
+                        return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Цель ЕГЭ должна быть от 0 до 100"))
+                    }
                     if (runCatching { Role.valueOf(req.role.uppercase()) }.isFailure) {
                         call.respond(HttpStatusCode.BadRequest, ErrorResponse("Неизвестная роль: ${req.role}"))
                         return@post
@@ -75,6 +78,9 @@ fun Route.adminRoutes(
                     val id = call.parameters["id"]?.toLongOrNull()
                         ?: return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id"))
                     val req = call.receive<UpdateUserRequest>()
+                    if (req.targetScore != null && req.targetScore !in 0..100) {
+                        return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse("Цель ЕГЭ должна быть от 0 до 100"))
+                    }
                     if (userService.update(id, req)) call.respond(HttpStatusCode.NoContent)
                     else call.respond(HttpStatusCode.NotFound, ErrorResponse("Пользователь не найден"))
                 }

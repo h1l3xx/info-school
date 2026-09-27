@@ -164,7 +164,7 @@ export default function AdminUsers() {
                   max="100"
                   value={targetScore}
                   onChange={(e) => setTargetScore(e.target.value)}
-                  placeholder="Целевой балл на пробниках"
+                  placeholder="Цель ЕГЭ"
                 />
               </div>
             </>

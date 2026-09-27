@@ -77,13 +77,17 @@ export default function CuratorSubmission() {
   async function review(e: FormEvent) {
     e.preventDefault();
     setError(null);
+    if (status === "GRADED" && Array.from(questionReviews.values()).some((qr) =>
+      qr.curatorScore === null || qr.curatorScore === undefined || qr.curatorScore === "")) {
+      setError("Для статуса «Оценено» укажите баллы за каждый открытый вопрос. Вернуть на доработку можно без итоговой оценки.");
+      return;
+    }
     setBusy(true);
     try {
       await api(`/api/curator/submissions/${id}/review`, {
         method: "POST",
         body: {
           status,
-          grade: calculatedGrade,
           comment,
           questionReviews: Array.from(questionReviews.values()).map((qr) => ({
             questionId: qr.questionId,
@@ -183,7 +187,7 @@ export default function CuratorSubmission() {
                       step={1}
                       value={qReview.curatorScore}
                       onChange={(e) => updateQuestionReview(a.questionId, "curatorScore", e.target.value, a.maxPoints)}
-                      placeholder="0"
+                      placeholder="Не оценено"
                     />
                   </div>
                   <div className="field" style={{ marginBottom: 8 }}>
@@ -201,12 +205,14 @@ export default function CuratorSubmission() {
         );
       })}
 
-      <h2>Итоговая оценка</h2>
+      <h2>Баллы за проверенную часть</h2>
       <div className="card">
         <div style={{ padding: "14px 16px", background: "var(--surface-2)", borderRadius: "10px", marginBottom: 16 }}>
           <div style={{ fontSize: "28px", fontWeight: 800, marginBottom: 4 }}>
             {calculatedGrade} / {totalMaxScore} баллов
           </div>
+          {Array.from(questionReviews.values()).some(qr => qr.curatorScore === "" || qr.curatorScore == null) &&
+            <p className="muted">Не все открытые вопросы оценены. Итоговая оценка пока не назначена.</p>}
           <div className="muted" style={{ fontSize: "13px" }}>
             Автопроверка: {details?.submission.autoScore} б. + Куратор:{" "}
             {Array.from(questionReviews.values()).reduce((sum, qr) => sum + (Number(qr.curatorScore) || 0), 0)} б.

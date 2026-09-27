@@ -9,8 +9,8 @@ function StatsGrid({ stats }: { stats: StudentStats }) {
     ["Курсов", stats.enrolledCourses],
     ["Назначено заданий", stats.assignedHomeworks],
     ["Сдано", stats.submittedHomeworks],
-    ["Проверено", stats.gradedHomeworks],
-    ["Средняя оценка", stats.averageGrade != null ? stats.averageGrade.toFixed(1) : "—"],
+    ["Оценено (последние попытки)", stats.gradedHomeworks],
+    ["Средний результат первых ДЗ", stats.averageGrade != null ? `${stats.averageGrade.toFixed(1)}%` : "—"],
   ];
   return (
     <div className="stats-grid">

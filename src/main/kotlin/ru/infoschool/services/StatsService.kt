@@ -23,42 +23,21 @@ class StatsService {
         val enrolled = CourseEnrollments.selectAll()
             .where { CourseEnrollments.studentId eq studentId }.count()
 
-        val assignmentIds = HomeworkAssignments.selectAll()
-            .where { HomeworkAssignments.studentId eq studentId }
-            .map { it[HomeworkAssignments.id].value }
-
-        val submissions = if (assignmentIds.isEmpty()) emptyList() else
-            Submissions.selectAll()
-                .where { Submissions.assignmentId inList assignmentIds }
-                .toList()
-
-        val firstSubmissions = submissions
-            .groupBy { it[Submissions.assignmentId].value }
-            .values
-            .mapNotNull { attempts -> attempts.minByOrNull { it[Submissions.id].value } }
-        val submittedAssignments = firstSubmissions.map { it[Submissions.assignmentId].value }.toSet()
-        val grades = firstSubmissions
-            .filter { it[Submissions.status] == SubmissionStatus.GRADED }
-            .mapNotNull { it[Submissions.grade] }
+        val snapshot = loadStatisticsSnapshot(studentId)
 
         StudentStatsDto(
             studentId = studentId,
             studentName = student[Users.fullName],
             enrolledCourses = enrolled,
-            assignedHomeworks = assignmentIds.size.toLong(),
-            submittedHomeworks = submittedAssignments.size.toLong(),
-            gradedHomeworks = grades.size.toLong(),
-            averageGrade = grades.takeIf { it.isNotEmpty() }?.average(),
+            assignedHomeworks = snapshot.assignments.size.toLong(),
+            submittedHomeworks = snapshot.first.size.toLong(),
+            gradedHomeworks = snapshot.gradedCount.toLong(),
+            averageGrade = snapshot.averagePercentage,
         )
     }
 
     suspend fun systemStats(): SystemStatsDto = dbQuery {
-        val grades = Submissions.selectAll().toList()
-            .groupBy { it[Submissions.assignmentId].value }
-            .values
-            .mapNotNull { attempts -> attempts.minByOrNull { it[Submissions.id].value } }
-            .filter { it[Submissions.status] == SubmissionStatus.GRADED }
-            .mapNotNull { it[Submissions.grade] }
+        val snapshot = loadStatisticsSnapshot()
         SystemStatsDto(
             totalUsers = Users.selectAll().count(),
             totalStudents = Users.selectAll().where { Users.role eq Role.STUDENT }.count(),
@@ -67,7 +46,7 @@ class StatsService {
             totalLectures = Lectures.selectAll().count(),
             totalHomeworks = Homeworks.selectAll().count(),
             totalSubmissions = Submissions.selectAll().count(),
-            averageGrade = grades.takeIf { it.isNotEmpty() }?.average(),
+            averageGrade = snapshot.averagePercentage,
         )
     }
 }

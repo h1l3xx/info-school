@@ -237,23 +237,38 @@ export interface HomeworkResult {
   score: number;
   submittedAt: string;
   topicId?: number | null;
+  assessedAssignments: number;
 }
 
 export interface TopicStats {
   topic: Topic;
   totalAssignments: number;
   completedAssignments: number;
-  averageScore: number;
-  correctRate: number;
+  averageScore: number | null;
+  correctRate: number | null;
+  evaluatedAnswers: number;
+  assessedAssignments: number;
 }
 
 export interface StudentStatistics {
   averageTrialScore: number | null;
   completionRate: number;
-  correctAnswersRate: number;
+  correctAnswersRate: number | null;
   weakestTopic: TopicStats | null;
   strongestTopic: TopicStats | null;
   topicStats: TopicStats[];
   trialHistory: HomeworkResult[];
   targetScore: number | null;
+  totalAssignments: number;
+  submittedAssignments: number;
+  gradedAssignments: number;
+  pendingAssignments: number;
+  returnedAssignments: number;
+  overdueAssignments: number;
+  assessedAssignments: number;
+  evaluatedAnswers: number;
+  dueAssignments: number;
+  dueCompletionRate: number | null;
+  onTimeRate: number | null;
+  unthemedAssignments: number;
 }

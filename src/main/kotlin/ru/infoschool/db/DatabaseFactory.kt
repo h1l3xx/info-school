@@ -3,6 +3,7 @@ package ru.infoschool.db
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.SchemaUtils
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
@@ -11,9 +12,27 @@ import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.update
 import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
 import org.jetbrains.exposed.sql.transactions.transaction
+import org.jetbrains.exposed.sql.transactions.TransactionManager
 import ru.infoschool.config.DatabaseConfig
 
 object DatabaseFactory {
+    private lateinit var dataSource: HikariDataSource
+    private lateinit var readinessDataSource: HikariDataSource
+
+    suspend fun isReady(): Boolean = withContext(Dispatchers.IO) {
+        readinessDataSource.connection.use { connection ->
+            connection.createStatement().use { statement ->
+                statement.queryTimeout = 2
+                statement.executeQuery("SELECT 1").use { it.next() && it.getInt(1) == 1 }
+            }
+        }
+    }
+
+    fun close() {
+        readinessDataSource.close()
+        dataSource.close()
+    }
+
     fun init(config: DatabaseConfig) {
         val hikari = HikariConfig().apply {
             jdbcUrl = config.url
@@ -24,7 +43,26 @@ object DatabaseFactory {
             transactionIsolation = "TRANSACTION_REPEATABLE_READ"
             poolName = "infoschool-pool"
         }
-        Database.connect(HikariDataSource(hikari))
+        // A dedicated one-connection pool keeps readiness timeouts from shortening
+        // normal application queries, migrations or file-upload transactions.
+        readinessDataSource = HikariDataSource(HikariConfig().apply {
+            jdbcUrl = config.url
+            username = config.user
+            password = config.password
+            maximumPoolSize = 1
+            minimumIdle = 0
+            initializationFailTimeout = -1
+            isReadOnly = true
+            connectionTimeout = 1_000
+            validationTimeout = 500
+            poolName = "infoschool-readiness"
+            if (config.url.startsWith("jdbc:postgresql:")) {
+                addDataSourceProperty("connectTimeout", "1")
+                addDataSourceProperty("socketTimeout", "1")
+            }
+        })
+        dataSource = HikariDataSource(hikari)
+        Database.connect(dataSource)
         transaction {
             SchemaUtils.createMissingTablesAndColumns(
                 Users, ParentStudents, CuratorStudents, Courses, CourseEnrollments,
@@ -75,4 +113,4 @@ object DatabaseFactory {
 
 /** Все обращения к БД выполняются в IO-пуле, чтобы не блокировать корутины Ktor. */
 suspend fun <T> dbQuery(block: () -> T): T =
-    newSuspendedTransaction(Dispatchers.IO) { block() }
+    newSuspendedTransaction(Dispatchers.IO, db = TransactionManager.defaultDatabase) { block() }

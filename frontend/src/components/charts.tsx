@@ -9,17 +9,16 @@ import {
   Tooltip,
   Legend,
   ResponsiveContainer,
-  ReferenceLine,
   Cell,
 } from "recharts";
 import type { HomeworkResult, TopicStats } from "../types";
+import { formatPercent } from "../utils/statistics";
 
 interface LineChartProps {
   data: HomeworkResult[];
-  targetScore?: number | null;
 }
 
-export function HomeworkProgressChart({ data, targetScore }: LineChartProps) {
+export function HomeworkProgressChart({ data }: LineChartProps) {
   if (data.length === 0) {
     return <div className="chart-empty">Нет данных для отображения</div>;
   }
@@ -56,7 +55,7 @@ export function HomeworkProgressChart({ data, targetScore }: LineChartProps) {
             stroke="var(--text-secondary)"
             style={{ fontSize: "12px" }}
             label={{
-              value: "Баллы",
+              value: "Результат, %",
               angle: -90,
               position: "insideLeft",
               style: { fill: "var(--text-secondary)", fontSize: "12px" },
@@ -71,36 +70,21 @@ export function HomeworkProgressChart({ data, targetScore }: LineChartProps) {
             }}
             labelStyle={{ color: "var(--text)" }}
             formatter={(value: any, name: any, props: any) => [
-              `${value} б.`,
+              formatPercent(Number(value)),
               props.payload.title,
             ]}
           />
           <Legend
             wrapperStyle={{ fontSize: "12px", color: "var(--text-secondary)" }}
           />
-          {targetScore && targetScore > 0 && (
-            <ReferenceLine
-              y={targetScore}
-              stroke="var(--success)"
-              strokeDasharray="4 4"
-              strokeWidth={2}
-              label={{
-                value: `Цель: ${targetScore}`,
-                fill: "var(--success)",
-                fontSize: 12,
-                fontWeight: 600,
-                position: "right",
-              }}
-            />
-          )}
           <Line
-            type="monotone"
+            type="linear"
             dataKey="score"
             stroke="var(--primary)"
             strokeWidth={3}
             dot={{ fill: "var(--primary)", r: 5 }}
             activeDot={{ r: 7 }}
-            name="Балл"
+            name="Результат первой попытки, %"
           />
         </LineChart>
       </ResponsiveContainer>
@@ -117,10 +101,12 @@ export function TopicPerformanceChart({ data }: TopicChartProps) {
     return <div className="chart-empty">Нет данных по темам</div>;
   }
 
-  const chartData = data.map((topic) => ({
+  const noData = data.filter(topic => topic.correctRate === null);
+  const chartData = data.filter(topic => topic.correctRate !== null).map((topic) => ({
     name: topic.topic.name.length > 15 ? topic.topic.name.slice(0, 15) + "..." : topic.topic.name,
     fullName: topic.topic.name,
-    correctRate: topic.correctRate,
+    correctRate: topic.correctRate!,
+    evaluated: topic.evaluatedAnswers,
     completed: topic.completedAssignments,
     total: topic.totalAssignments,
   }));
@@ -133,6 +119,8 @@ export function TopicPerformanceChart({ data }: TopicChartProps) {
 
   return (
     <div className="chart-container">
+      {noData.length > 0 && <p className="muted">Нет проверенных ответов: {noData.map(t => t.topic.name).join(", ")}. Эти темы не считаются слабыми.</p>}
+      {chartData.length === 0 ? <div className="chart-empty">Пока нет проверенных ответов по темам</div> : <>
       <ResponsiveContainer width="100%" height={400}>
         <BarChart
           data={chartData}
@@ -153,7 +141,7 @@ export function TopicPerformanceChart({ data }: TopicChartProps) {
             stroke="var(--text-secondary)"
             style={{ fontSize: "12px" }}
             label={{
-              value: "Правильность (%)",
+              value: "Набранные баллы, %",
               angle: -90,
               position: "insideLeft",
               style: { fill: "var(--text-secondary)", fontSize: "12px" },
@@ -168,8 +156,8 @@ export function TopicPerformanceChart({ data }: TopicChartProps) {
             }}
             labelStyle={{ color: "var(--text)", fontWeight: 600 }}
             formatter={(value: any, name: any, props: any) => [
-              `${Number(value).toFixed(1)}% (${props.payload.completed}/${props.payload.total})`,
-              "Правильность",
+              `${formatPercent(Number(value))} · проверено ответов: ${props.payload.evaluated}`,
+              "Баллы за проверенные ответы",
             ]}
             labelFormatter={(label: any, payload: any) =>
               payload && payload[0] ? payload[0].payload.fullName : label
@@ -181,7 +169,7 @@ export function TopicPerformanceChart({ data }: TopicChartProps) {
           <Bar
             dataKey="correctRate"
             radius={[8, 8, 0, 0]}
-            name="Правильность"
+            name="Баллы за проверенные ответы"
             maxBarSize={120}
           >
             {chartData.map((entry, index) => (
@@ -190,6 +178,7 @@ export function TopicPerformanceChart({ data }: TopicChartProps) {
           </Bar>
         </BarChart>
       </ResponsiveContainer>
+      </>}
     </div>
   );
 }

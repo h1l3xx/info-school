@@ -385,10 +385,19 @@ class HomeworkService(
     private fun assignmentRows(condition: Op<Boolean>): List<AssignmentDto> {
         val latestSubmission = Submissions.selectAll().orderBy(Submissions.id)
             .associateBy { it[Submissions.assignmentId].value }
-        val homeworkMaxScores = HomeworkQuestions.selectAll()
-            .where { HomeworkQuestions.active eq true }
+        val allQuestions = HomeworkQuestions.selectAll().toList()
+        val homeworkMaxScores = allQuestions.filter { it[HomeworkQuestions.active] }
             .groupBy { it[HomeworkQuestions.homeworkId].value }
             .mapValues { (_, questions) -> questions.sumOf { it[HomeworkQuestions.points] } }
+        val historicalMaxScores = allQuestions
+            .groupBy { it[HomeworkQuestions.homeworkId].value to it[HomeworkQuestions.revision] }
+            .mapValues { (_, questions) -> questions.sumOf { it[HomeworkQuestions.points] } }
+        val submissionMaxScores = (SubmissionAnswers innerJoin HomeworkQuestions).selectAll()
+            .groupBy { it[SubmissionAnswers.submissionId].value }
+            .mapValues { (_, answers) ->
+                answers.map { it[HomeworkQuestions.homeworkId].value to it[HomeworkQuestions.revision] }
+                    .distinct().singleOrNull()?.let { historicalMaxScores[it] }
+            }
 
         return (HomeworkAssignments innerJoin Homeworks)
             .join(Users, JoinType.INNER, HomeworkAssignments.studentId, Users.id)
@@ -407,7 +416,8 @@ class HomeworkService(
                     curatorId = row[HomeworkAssignments.curatorId].value,
                     status = submission?.get(Submissions.status)?.name ?: "NOT_SUBMITTED",
                     grade = submission?.get(Submissions.grade),
-                    maxScore = homeworkMaxScores[homeworkId],
+                    maxScore = if (submission == null) homeworkMaxScores[homeworkId]
+                        else submissionMaxScores[submission[Submissions.id].value],
                     dueDate = (dueDateOverride ?: baseDueDate)?.format(dateFormat),
                     baseDueDate = baseDueDate?.format(dateFormat),
                     dueDateOverride = dueDateOverride?.format(dateFormat),
@@ -1167,21 +1177,50 @@ class HomeworkService(
     }
 
     suspend fun review(submissionId: Long, curatorId: Long, req: ReviewRequest): Boolean {
-        val newStatus = SubmissionStatus.valueOf(req.status.uppercase())
+        val newStatus = runCatching { SubmissionStatus.valueOf(req.status.uppercase()) }.getOrNull()
+            ?: return false
+        if (newStatus == SubmissionStatus.SUBMITTED) return false
         return dbQuery {
-            val submission = Submissions.selectAll().where { Submissions.id eq submissionId }.singleOrNull()
+            val submission = Submissions.selectAll().where { Submissions.id eq submissionId }.forUpdate().singleOrNull()
                 ?: return@dbQuery false
             val assignment = HomeworkAssignments.selectAll()
                 .where { HomeworkAssignments.id eq submission[Submissions.assignmentId].value }.singleOrNull()
                 ?: return@dbQuery false
             if (assignment[HomeworkAssignments.curatorId].value != curatorId) return@dbQuery false
 
-            val questionPoints = HomeworkQuestions.selectAll()
-                .where { HomeworkQuestions.id inList req.questionReviews.map { it.questionId } }
-                .associate { it[HomeworkQuestions.id].value to it[HomeworkQuestions.points] }
+            val answers = (SubmissionAnswers innerJoin HomeworkQuestions).selectAll()
+                .where { SubmissionAnswers.submissionId eq submissionId }.toList()
+            val byQuestion = answers.associateBy { it[SubmissionAnswers.questionId].value }
+            val reviews = req.questionReviews.associateBy { it.questionId }
+            if (reviews.size != req.questionReviews.size) return@dbQuery false
+            // Validate the complete payload BEFORE updating any answer (false must not commit partial edits).
+            for (review in req.questionReviews) {
+                val answer = byQuestion[review.questionId] ?: return@dbQuery false
+                if (answer[HomeworkQuestions.type] != QuestionType.TEXT_OPEN) return@dbQuery false
+                if (review.curatorScore != null && review.curatorScore !in 0..answer[HomeworkQuestions.points])
+                    return@dbQuery false
+            }
+            val points = answers.map { answer ->
+                val review = reviews[answer[SubmissionAnswers.questionId].value]
+                if (review != null) review.curatorScore else assessedAnswerPoints(answer)
+            }
+            val revision = answers.map { it[HomeworkQuestions.revision] }.distinct().singleOrNull()
+            val expectedQuestions = if (revision == null) emptyList() else HomeworkQuestions.selectAll()
+                .where { (HomeworkQuestions.homeworkId eq assignment[HomeworkAssignments.homeworkId].value) and
+                    (HomeworkQuestions.revision eq revision) }
+                .toList()
+            val expectedQuestionIds = expectedQuestions.map { it[HomeworkQuestions.id].value }.toSet()
+            val completelyAssessed = answers.isNotEmpty() && points.all { it != null } &&
+                answers.map { it[HomeworkQuestions.id].value }.toSet() == expectedQuestionIds
+            val derivedGrade = if (completelyAssessed) points.sumOf { it!!.toLong() }
+                .takeIf { it <= Int.MAX_VALUE }?.toInt() else null
+            if (newStatus == SubmissionStatus.GRADED && derivedGrade == null) return@dbQuery false
+            // Legacy clients may send a total, but cannot override authoritative answer scores.
+            if (req.grade != null && (req.grade < 0 || req.grade > expectedQuestions.sumOf { it[HomeworkQuestions.points].toLong() } ||
+                    (derivedGrade != null && req.grade != derivedGrade))) return@dbQuery false
+            // For a partial RETURNED/IN_REVIEW assessment an old client's total is discarded,
+            // not turned into an artificial final grade. This keeps old open tabs compatible.
             req.questionReviews.forEach { review ->
-                val maxPoints = questionPoints[review.questionId] ?: return@dbQuery false
-                if (review.curatorScore != null && review.curatorScore !in 0..maxPoints) return@dbQuery false
                 SubmissionAnswers.update({
                     (SubmissionAnswers.submissionId eq submissionId) and
                         (SubmissionAnswers.questionId eq review.questionId)
@@ -1192,9 +1231,9 @@ class HomeworkService(
             }
             Submissions.update({ Submissions.id eq submissionId }) {
                 it[status] = newStatus
-                req.grade?.let { grade -> it[Submissions.grade] = grade }
+                it[grade] = derivedGrade
                 req.comment?.let { comment -> it[curatorComment] = comment }
-                if (newStatus == SubmissionStatus.GRADED) it[gradedAt] = now()
+                it[gradedAt] = if (derivedGrade != null && newStatus != SubmissionStatus.IN_REVIEW) now() else null
             } > 0
         }
     }
