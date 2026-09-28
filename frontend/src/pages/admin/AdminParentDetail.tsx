@@ -1,6 +1,5 @@
-import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api } from "../../api";
+import { useApiResource } from "../../hooks/useApiResource";
 import { ParentDetail, StudentStats } from "../../types";
 import { Empty, ErrorAlert } from "../../components/ui";
 
@@ -26,14 +25,7 @@ function StatsGrid({ stats }: { stats: StudentStats }) {
 
 export default function AdminParentDetail() {
   const { id } = useParams();
-  const [detail, setDetail] = useState<ParentDetail | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    api<ParentDetail>(`/api/admin/parents/${id}/detail`)
-      .then(setDetail)
-      .catch((e) => setError(e instanceof Error ? e.message : "Ошибка"));
-  }, [id]);
+  const { data: detail, error } = useApiResource<ParentDetail>(`/api/admin/parents/${id}/detail`);
 
   if (error) return <><h1>Карточка родителя</h1><ErrorAlert message={error} /></>;
   if (!detail) return <div className="muted">Загрузка…</div>;

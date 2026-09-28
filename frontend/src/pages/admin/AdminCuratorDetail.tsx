@@ -1,20 +1,12 @@
-import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api } from "../../api";
+import { useApiResource } from "../../hooks/useApiResource";
 import { CuratorDetail } from "../../types";
 import { Empty, ErrorAlert, StatusBadge } from "../../components/ui";
 import { isOverdue } from "../../utils/date";
 
 export default function AdminCuratorDetail() {
   const { id } = useParams();
-  const [detail, setDetail] = useState<CuratorDetail | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    api<CuratorDetail>(`/api/admin/curators/${id}/detail`)
-      .then(setDetail)
-      .catch((e) => setError(e instanceof Error ? e.message : "Ошибка"));
-  }, [id]);
+  const { data: detail, error } = useApiResource<CuratorDetail>(`/api/admin/curators/${id}/detail`);
 
   if (error) return <><h1>Карточка куратора</h1><ErrorAlert message={error} /></>;
   if (!detail) return <div className="muted">Загрузка…</div>;

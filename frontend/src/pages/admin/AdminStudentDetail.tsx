@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../../api";
+import { useApiResource } from "../../hooks/useApiResource";
 import { StudentDetail, User, StudentStats } from "../../types";
 import { Empty, ErrorAlert, StatusBadge, SuccessAlert } from "../../components/ui";
 import SearchSelect from "../../components/SearchSelect";
@@ -27,30 +28,24 @@ function StatsGrid({ stats }: { stats: StudentStats }) {
 
 export default function AdminStudentDetail() {
   const { id } = useParams();
-  const [detail, setDetail] = useState<StudentDetail | null>(null);
+  const [reloadVersion, setReloadVersion] = useState(0);
+  const detailResource = useApiResource<StudentDetail>(`/api/admin/students/${id}/detail?reload=${reloadVersion}`);
+  const detail = detailResource.data;
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
-  const [allUsers, setAllUsers] = useState<User[]>([]);
+  const usersResource = useApiResource<User[]>("/api/admin/users");
+  const allUsers = usersResource.data ?? [];
   const [newCuratorId, setNewCuratorId] = useState("");
   const [targetScore, setTargetScore] = useState("");
 
-  async function load() {
-    try {
-      const [detailData, usersData] = await Promise.all([
-        api<StudentDetail>(`/api/admin/students/${id}/detail`),
-        api<User[]>("/api/admin/users"),
-      ]);
-      setDetail(detailData);
-      setAllUsers(usersData);
-      setTargetScore(detailData.student.targetScore?.toString() || "");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Ошибка");
-    }
-  }
+  function load() { setReloadVersion(version => version + 1); }
 
   useEffect(() => {
-    load();
+    setError(null);
+    setSuccess(null);
+    setNewCuratorId("");
   }, [id]);
+  useEffect(() => { if (detail) setTargetScore(detail.student.targetScore?.toString() ?? ""); }, [detail]);
 
   async function assignCurator() {
     if (!newCuratorId) return;
@@ -104,7 +99,7 @@ export default function AdminStudentDetail() {
     }
   }
 
-  if (error) return <><h1>Карточка ученика</h1><ErrorAlert message={error} /></>;
+  if (error || detailResource.error || usersResource.error) return <><h1>Карточка ученика</h1><ErrorAlert message={error ?? detailResource.error ?? usersResource.error} /></>;
   if (!detail) return <div className="muted">Загрузка…</div>;
 
   const curators = allUsers.filter((u) => u.role === "CURATOR");
