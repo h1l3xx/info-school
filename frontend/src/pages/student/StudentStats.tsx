@@ -5,6 +5,7 @@ import { HomeworkProgressChart, TopicPerformanceChart } from "../../components/c
 import { StatisticsSummary, TopicStrength } from "../../components/StatisticsSummary";
 import { useApiResource } from "../../hooks/useApiResource";
 import SearchSelect from "../../components/SearchSelect";
+import PageIntro from "../../components/PageIntro";
 
 export default function StudentStatsPage() {
   const [selectedTopicId, setSelectedTopicId] = useState("");
@@ -14,7 +15,7 @@ export default function StudentStatsPage() {
     ? `/api/statistics/my?topicId=${selectedTopicId}` : "/api/statistics/my");
   const stats = resource.data;
   return <>
-    <h1>Статистика</h1>
+    <PageIntro eyebrow="Мой прогресс" title="Успеваемость" description="Результаты первых попыток и темы, которым стоит уделить внимание." />
     <ErrorAlert message={resource.error ?? topicResource.error} />
     {topics.length > 0 && <div className="card" style={{ marginBottom: 20 }}>
       <label>Фильтр по теме</label>

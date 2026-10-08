@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import PageIntro from "../../components/PageIntro";
 import { api, apiUpload } from "../../api";
 import { Homework, QuestionFull, QuestionType, Topic } from "../../types";
 import { ErrorAlert } from "../../components/ui";
@@ -231,13 +232,14 @@ export default function AdminHomeworkNew() {
 
   return (
     <>
-      <div className="muted"><Link to={`/admin/courses/${id}`}>← К курсу</Link></div>
-      <h1>{editing ? "Редактирование домашнего задания" : "Новое домашнее задание"}</h1>
+      <div className="back-link"><Link to={`/admin/courses/${id}`}>← К курсу</Link></div>
+      <PageIntro eyebrow="Администрирование / конструктор" title={editing ? "Редактирование задания" : "Новое домашнее задание"} description="Настройте условия, сроки и вопросы перед назначением ученикам." />
       <ErrorAlert message={error} />
       {loadingExisting && <div className="muted">Загрузка задания…</div>}
 
       <form onSubmit={submit}>
-        <div className="card">
+        <div className="card homework-settings">
+          <h2>Параметры задания</h2>
           <div className="field">
             <label>Название</label>
             <input value={title} onChange={(e) => setTitle(e.target.value)} required />
@@ -251,7 +253,8 @@ export default function AdminHomeworkNew() {
             <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
           </div>
         </div>
-        
+        <div className="card homework-settings">
+          <h2>Доступ и условия</h2>
         <div className="field">
           <label>Тема / Раздел (опционально)</label>
           <SearchSelect
@@ -293,6 +296,7 @@ export default function AdminHomeworkNew() {
           <p className="muted" style={{ marginTop: 4, fontSize: "14px" }}>
             Оставьте пустым для неограниченного количества попыток
           </p>
+        </div>
         </div>
 
         <h2>Вопросы</h2>

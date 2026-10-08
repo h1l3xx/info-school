@@ -4,6 +4,7 @@ import { api } from "../../api";
 import { ROLE_LABELS, Role, User } from "../../types";
 import { Empty, ErrorAlert, SuccessAlert, SearchBox } from "../../components/ui";
 import SearchSelect from "../../components/SearchSelect";
+import PageIntro from "../../components/PageIntro";
 
 export default function AdminUsers() {
   const [users, setUsers] = useState<User[]>([]);
@@ -114,12 +115,12 @@ export default function AdminUsers() {
 
   return (
     <div style={{ maxWidth: "100%", width: "100%" }}>
-      <h1>Пользователи</h1>
+      <PageIntro eyebrow="Администрирование / доступ" title="Пользователи" description="Ученики, кураторы и родители, их статусы и связи." />
       <ErrorAlert message={error} />
       <SuccessAlert message={success} />
 
-      <div className="card">
-        <h2 style={{ marginTop: 0 }}>Новый пользователь</h2>
+      <details className="card admin-action-card">
+        <summary>Создать пользователя <span aria-hidden="true">＋</span></summary>
         <form onSubmit={createUser}>
           <div className="row">
             <div className="field">
@@ -171,10 +172,10 @@ export default function AdminUsers() {
           )}
           <button type="submit">Создать</button>
         </form>
-      </div>
+      </details>
 
-      <div className="card">
-        <h2 style={{ marginTop: 0 }}>Привязка родителя к ученику</h2>
+      <details className="card admin-action-card">
+        <summary>Привязать родителя к ученику <span aria-hidden="true">＋</span></summary>
         <form onSubmit={linkParent}>
           <div className="row">
             <div className="field">
@@ -200,11 +201,11 @@ export default function AdminUsers() {
           </div>
           <button type="submit">Привязать</button>
         </form>
-      </div>
+      </details>
 
-      <div className="toolbar">
-        <h2 style={{ margin: 0 }}>Все пользователи</h2>
-        <div style={{ display: "flex", gap: 12 }}>
+      <div className="toolbar admin-user-toolbar">
+        <h2 style={{ margin: 0 }}>Список пользователей <span className="section-count">{shown.length}</span></h2>
+        <div className="admin-user-search">
           <SearchBox
             value={searchQuery}
             onChange={setSearchQuery}
@@ -223,7 +224,7 @@ export default function AdminUsers() {
           <Empty text="Пользователей нет" />
         ) : (
           <div className="table-wrapper">
-            <table style={{ tableLayout: "fixed" }}>
+            <table className="responsive-records admin-users-table" style={{ tableLayout: "fixed" }}>
               <colgroup>
                 <col style={{ width: "60px" }} />
                 <col style={{ width: "18%" }} />
@@ -240,41 +241,41 @@ export default function AdminUsers() {
               <tbody>
                 {shown.map((u) => (
                   <tr key={u.id}>
-                    <td>{u.id}</td>
-                    <td style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{u.fullName}</td>
-                    <td style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{u.email}</td>
-                    <td style={{ textAlign: "center" }}>{ROLE_LABELS[u.role]}</td>
-                    <td style={{ paddingLeft: "20px" }}>
+                    <td data-label="ID">{u.id}</td>
+                    <td data-label="ФИО" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{u.fullName}</td>
+                    <td data-label="Email" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{u.email}</td>
+                    <td data-label="Роль" style={{ textAlign: "center" }}>{ROLE_LABELS[u.role]}</td>
+                    <td data-label="Статус" style={{ paddingLeft: "20px" }}>
                       <div style={{ display: "flex", justifyContent: "flex-start" }}>
                         {u.active
                           ? <span className="badge green" style={{ minWidth: "90px", justifyContent: "center" }}>Активен</span>
                           : <span className="badge red" style={{ minWidth: "90px", justifyContent: "center" }}>Отключён</span>}
                       </div>
                     </td>
-                    <td style={{ textAlign: "right" }}>
+                    <td data-label="Действия" style={{ textAlign: "right" }}>
                       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", alignItems: "center", flexWrap: "nowrap", minWidth: "280px" }}>
                         {u.role === "STUDENT" && (
                           <Link to={`/admin/students/${u.id}`}>
-                            <button className="small">
+                            <span className="button-link small">
                               Карточка
-                            </button>
+                            </span>
                           </Link>
                         )}
                         {u.role === "CURATOR" && (
                           <Link to={`/admin/curators/${u.id}`}>
-                            <button className="small">
+                            <span className="button-link small">
                               Карточка
-                            </button>
+                            </span>
                           </Link>
                         )}
                         {u.role === "PARENT" && (
                           <Link to={`/admin/parents/${u.id}`}>
-                            <button className="small">
+                            <span className="button-link small">
                               Карточка
-                            </button>
+                            </span>
                           </Link>
                         )}
-                        <label className="toggle-switch">
+                        <label className="toggle-switch" aria-label={`${u.active ? "Отключить" : "Включить"} пользователя ${u.fullName}`}>
                           <input 
                             type="checkbox" 
                             checked={u.active} 

@@ -6,6 +6,7 @@ import { StatisticsSummary, TopicStrength } from "../../components/StatisticsSum
 import { useApiResource } from "../../hooks/useApiResource";
 import { formatPercent } from "../../utils/statistics";
 import SearchSelect from "../../components/SearchSelect";
+import PageIntro from "../../components/PageIntro";
 
 export default function AdminStats() {
   const [selectedTopicId, setSelectedTopicId] = useState("");
@@ -27,7 +28,7 @@ export default function AdminStats() {
     ["Средний результат первых ДЗ", formatPercent(system.averageGrade)],
   ] : [];
   return <>
-    <h1>Статистика системы</h1>
+    <PageIntro eyebrow="Администрирование / аналитика" title="Статистика системы" description="Общая активность платформы и результаты домашних заданий." />
     <ErrorAlert message={resource.error ?? systemResource.error ?? topicResource.error ?? userResource.error} />
     <div className="stats-grid">{items.map(([label, value]) => <div className="stat" key={label}>
       <div className="value">{value}</div><div className="label">{label}</div>

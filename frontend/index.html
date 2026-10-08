@@ -8,6 +8,7 @@
     <script>
       // Применяем сохранённую тему до отрисовки, чтобы избежать мигания
       document.documentElement.dataset.theme = localStorage.getItem("theme") || "light";
+      document.documentElement.dataset.design = localStorage.getItem("designVariant") === "new" ? "new" : "classic";
     </script>
   </head>
   <body>

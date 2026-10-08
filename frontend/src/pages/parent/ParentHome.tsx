@@ -5,6 +5,7 @@ import { Assignment, StudentStatistics, User } from "../../types";
 import { Empty, ErrorAlert, StatusBadge } from "../../components/ui";
 import { isOverdue } from "../../utils/date";
 import { HomeworkProgressChart, TopicPerformanceChart } from "../../components/charts";
+import PageIntro from "../../components/PageIntro";
 
 export default function ParentHome() {
   const [selected, setSelected] = useState<number | null>(null);
@@ -19,7 +20,7 @@ export default function ParentHome() {
 
   return (
     <>
-      <h1>Успеваемость ребёнка</h1>
+      <PageIntro eyebrow="Семья / прогресс" title="Успеваемость ребёнка" description="Динамика занятий, сильные темы и ближайшие задания в одном месте." />
       <ErrorAlert message={error} />
 
       {childrenResource.loading ? <div className="muted" role="status">Загрузка…</div> : children.length === 0 ? (
@@ -40,7 +41,7 @@ export default function ParentHome() {
           {statsResource.loading && <div className="muted" role="status">Загрузка статистики…</div>}
           {stats && (
             <>
-              <h2>{children.find((c) => c.id === selected)?.fullName}</h2>
+              <h2 className="section-heading">{children.find((c) => c.id === selected)?.fullName}</h2>
 
               <StatisticsSummary stats={stats} />
               <TopicStrength stats={stats} />

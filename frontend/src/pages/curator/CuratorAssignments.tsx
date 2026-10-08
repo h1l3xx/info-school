@@ -5,6 +5,7 @@ import { Assignment, Submission } from "../../types";
 import { Empty, ErrorAlert, StatusBadge, formatDate } from "../../components/ui";
 import { isOverdue } from "../../utils/date";
 import { filterAssignments } from "../../utils/assignmentFilters";
+import PageIntro from "../../components/PageIntro";
 
 export default function CuratorAssignments() {
   const [assignments, setAssignments] = useState<Assignment[]>([]);
@@ -82,9 +83,14 @@ export default function CuratorAssignments() {
 
   return (
     <>
-      <div className="toolbar">
-        <h1 style={{ margin: 0 }}>Проверка заданий</h1>
-        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+      <PageIntro eyebrow="Куратор / рабочая очередь" title="Проверка заданий" description="Отслеживайте решения, сроки сдачи и работы, ожидающие проверки." />
+      <div className="curator-queue-summary">
+        <div><strong>{assignments.filter(a => a.status === "IN_REVIEW" || a.status === "SUBMITTED").length}</strong><span>ждут проверки</span></div>
+        <div><strong>{assignments.filter(a => a.status === "NOT_SUBMITTED").length}</strong><span>ещё не сданы</span></div>
+        <div><strong>{assignments.length}</strong><span>всего назначений</span></div>
+      </div>
+      <div className="curator-filters">
+        <div className="curator-filter-fields">
           <select value={homeworkFilter} onChange={(e) => setHomeworkFilter(e.target.value)} aria-label="Фильтр по ДЗ">
             <option value="">Все ДЗ</option>
             {homeworkOptions.map(([homeworkId, homework]) => (
@@ -140,7 +146,7 @@ export default function CuratorAssignments() {
           <Empty text="По выбранным фильтрам заданий нет" />
         ) : (
           <div className="table-wrapper">
-            <table>
+            <table className="responsive-records curator-table">
               <thead>
                 <tr><th>Задание</th><th>Ученик</th><th>Срок сдачи</th><th>Статус</th><th>Оценка</th><th></th></tr>
               </thead>
@@ -149,20 +155,20 @@ export default function CuratorAssignments() {
                   const overdue = isOverdue(a.dueDate) && a.status === "NOT_SUBMITTED";
                   return (
                     <tr key={a.id} style={overdue ? { background: "var(--danger-bg)" } : undefined}>
-                      <td>
+                      <td data-label="Задание">
                         <span className="muted" style={{ marginRight: 6 }}>№{a.homeworkNumber}</span>{a.homeworkTitle}
                         {overdue && (
                           <span className="badge red" style={{ marginLeft: 8 }}>Просрочено</span>
                         )}
                       </td>
-                      <td>{a.studentName}</td>
-                      <td className="muted">
+                      <td data-label="Ученик">{a.studentName}</td>
+                      <td data-label="Срок" className="muted">
                         {a.dueDate ? new Date(a.dueDate).toLocaleDateString("ru-RU") : "—"}
                         {a.dueDateOverride && <div>Индивидуальный</div>}
                       </td>
-                      <td><StatusBadge status={a.status} /></td>
-                      <td>{a.grade ?? "—"}</td>
-                      <td>
+                      <td data-label="Статус"><StatusBadge status={a.status} /></td>
+                      <td data-label="Оценка">{a.grade ?? "—"}</td>
+                      <td data-label="Действия">
                         <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, flexWrap: "wrap" }}>
                           <button className="secondary small" onClick={() => editDeadline(a)}>Изменить срок</button>
                           <button

@@ -3,6 +3,7 @@ import { useApiResource } from "../../hooks/useApiResource";
 import { CuratorDetail } from "../../types";
 import { Empty, ErrorAlert, StatusBadge } from "../../components/ui";
 import { isOverdue } from "../../utils/date";
+import PageIntro from "../../components/PageIntro";
 
 export default function AdminCuratorDetail() {
   const { id } = useParams();
@@ -13,14 +14,14 @@ export default function AdminCuratorDetail() {
 
   return (
     <>
-      <div className="muted"><Link to="/admin/users">← К пользователям</Link></div>
-      <h1>{detail.curator.fullName}</h1>
+      <div className="back-link"><Link to="/admin/users">← К пользователям</Link></div>
+      <PageIntro eyebrow="Пользователи / куратор" title={detail.curator.fullName} description="Ученики, назначения и текущая нагрузка куратора." />
 
-      <div className="card">
-        <div><strong>Email:</strong> {detail.curator.email}</div>
-        <div><strong>Роль:</strong> Куратор</div>
-        <div><strong>ID:</strong> {detail.curator.id}</div>
-        <div><strong>Учеников в попечении:</strong> {detail.students.length}</div>
+      <div className="card profile-strip">
+        <div><span>Email</span><strong>{detail.curator.email}</strong></div>
+        <div><span>Роль</span><strong>Куратор</strong></div>
+        <div><span>ID</span><strong>{detail.curator.id}</strong></div>
+        <div><span>Учеников</span><strong>{detail.students.length}</strong></div>
       </div>
 
       <h2>Ученики в попечении</h2>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import PageIntro from "../../components/PageIntro";
 import { api } from "../../api";
 import { useApiResource } from "../../hooks/useApiResource";
 import { StudentDetail, User, StudentStats } from "../../types";
@@ -106,16 +107,16 @@ export default function AdminStudentDetail() {
 
   return (
     <>
-      <div className="muted"><Link to="/admin/users">← К пользователям</Link></div>
-      <h1>{detail.student.fullName}</h1>
+      <div className="back-link"><Link to="/admin/users">← К пользователям</Link></div>
+      <PageIntro eyebrow="Пользователи / ученик" title={detail.student.fullName} description="Курсы, наставники и учебный прогресс ученика." />
 
       <ErrorAlert message={error} />
       <SuccessAlert message={success} />
 
-      <div className="card">
-        <div><strong>Email:</strong> {detail.student.email}</div>
-        <div><strong>Роль:</strong> Ученик</div>
-        <div><strong>ID:</strong> {detail.student.id}</div>
+      <div className="card profile-strip">
+        <div><span>Email</span><strong>{detail.student.email}</strong></div>
+        <div><span>Роль</span><strong>Ученик</strong></div>
+        <div><span>ID</span><strong>{detail.student.id}</strong></div>
       </div>
 
       <h2>Цель ЕГЭ</h2>

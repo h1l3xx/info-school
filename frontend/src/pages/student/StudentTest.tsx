@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import PageIntro from "../../components/PageIntro";
 import { ApiError, api, apiUpload } from "../../api";
 import { Attachment, AttemptAvailability, AttemptState, DraftSaved, HomeworkDetails, Submission, SubmissionDetails } from "../../types";
 import { Empty, ErrorAlert, StatusBadge, formatDate } from "../../components/ui";
@@ -278,11 +279,13 @@ export default function StudentTest() {
 
   return (
     <>
-      <div className="muted"><Link to="/student/assignments">← Все задания</Link></div>
-      <h1>{homework.title}</h1>
-      {homework.description && <p className="muted">{homework.description}</p>}
-      {homework.dueDate && <p className="muted">Срок сдачи: {formatDate(homework.dueDate)}</p>}
-      {homework.durationMinutes && !attempt && <p className="muted">Время на попытку: {homework.durationMinutes} мин.</p>}
+      <div className="back-link"><Link to="/student/assignments">← Все задания</Link></div>
+      <PageIntro eyebrow={`Практика / ДЗ №${homework.number}`} title={homework.title} description={homework.description || "Выполните задания и отправьте решение на проверку."} />
+      <div className="assignment-context">
+        {homework.dueDate && <span>Срок сдачи: <strong>{formatDate(homework.dueDate)}</strong></span>}
+        {homework.durationMinutes && !attempt && <span>Время на попытку: <strong>{homework.durationMinutes} мин.</strong></span>}
+        <span>Вопросов: <strong>{homework.questions.length}</strong></span>
+      </div>
       <ErrorAlert message={error} />
 
       {shown ? (

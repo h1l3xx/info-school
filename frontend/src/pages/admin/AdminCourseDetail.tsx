@@ -7,6 +7,7 @@ import { Empty, ErrorAlert, SuccessAlert, formatSize } from "../../components/ui
 import FilePicker, { ProgressBar } from "../../components/FilePicker";
 import SearchSelect from "../../components/SearchSelect";
 import { isOverdue } from "../../utils/date";
+import PageIntro from "../../components/PageIntro";
 
 export default function AdminCourseDetail() {
   const { id } = useParams();
@@ -291,12 +292,18 @@ export default function AdminCourseDetail() {
 
   return (
     <>
-      <div className="muted"><Link to="/admin/courses">← Все курсы</Link></div>
-      <h1>{course.title}</h1>
+      <div className="back-link"><Link to="/admin/courses">← Все курсы</Link></div>
+      <PageIntro eyebrow="Администрирование / курс" title={course.title} description={course.description || "Материалы, задания и назначения курса."} />
+      <nav className="page-sections" aria-label="Разделы курса">
+        <a href="#lectures">Лекции <span>{lectures.length}</span></a>
+        <a href="#enrollment">Запись учеников</a>
+        <a href="#homeworks">Домашние задания <span>{homeworks.length}</span></a>
+        <a href="#assignments">Назначение</a>
+      </nav>
       <ErrorAlert message={error} />
       <SuccessAlert message={success} />
 
-      <h2>Лекции</h2>
+      <h2 id="lectures">Лекции</h2>
       <div className="card">
         <form onSubmit={uploadLecture}>
           <div className="row">
@@ -338,7 +345,7 @@ export default function AdminCourseDetail() {
         )}
       </div>
 
-      <h2>Запись учеников</h2>
+      <h2 id="enrollment">Запись учеников</h2>
       <div className="card">
         <form onSubmit={enroll} className="row" style={{ alignItems: "flex-end" }}>
           <div className="field" style={{ marginBottom: 0 }}>
@@ -358,7 +365,7 @@ export default function AdminCourseDetail() {
       </div>
 
       <div className="toolbar">
-        <h2 style={{ margin: 0 }}>Домашние задания</h2>
+        <h2 id="homeworks" style={{ margin: 0 }}>Домашние задания</h2>
         <Link to={`/admin/courses/${id}/homeworks/new`}>
           <button>+ Новое задание</button>
         </Link>
@@ -405,7 +412,7 @@ export default function AdminCourseDetail() {
         )}
       </div>
 
-      <h2>Назначить задание</h2>
+      <h2 id="assignments">Назначить задание</h2>
       <div className="card">
         <form onSubmit={assign}>
           <div className="row">

@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { api } from "../../api";
 import { Topic } from "../../types";
 import { Empty, ErrorAlert, SuccessAlert } from "../../components/ui";
+import PageIntro from "../../components/PageIntro";
 
 export default function AdminTopics() {
   const [topics, setTopics] = useState<Topic[]>([]);
@@ -90,12 +91,7 @@ export default function AdminTopics() {
 
   return (
     <>
-      <div className="toolbar">
-        <h1 style={{ margin: 0 }}>Темы / Разделы</h1>
-        <button onClick={() => setShowForm(!showForm)}>
-          {showForm ? "Отменить" : "+ Новая тема"}
-        </button>
-      </div>
+      <PageIntro eyebrow="Администрирование / содержание" title="Темы заданий" description="Разделы помогают отслеживать прогресс по информатике и программированию." action={<button onClick={() => setShowForm(!showForm)}>{showForm ? "Отменить" : "+ Новая тема"}</button>} />
 
       {error && <ErrorAlert message={error} />}
       {success && <SuccessAlert message={success} />}
@@ -127,7 +123,7 @@ export default function AdminTopics() {
               <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <input
                   type="color"
-                  value={color || "#5B5BD6"}
+                  value={color || "#0B497C"}
                   onChange={(e) => setColor(e.target.value)}
                   style={{ width: 60, height: 40 }}
                 />
@@ -135,7 +131,7 @@ export default function AdminTopics() {
                   type="text"
                   value={color}
                   onChange={(e) => setColor(e.target.value)}
-                  placeholder="#5B5BD6"
+                  placeholder="#0B497C"
                   pattern="^#[0-9A-Fa-f]{6}$"
                   maxLength={7}
                 />

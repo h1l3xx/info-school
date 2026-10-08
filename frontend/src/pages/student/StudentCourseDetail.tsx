@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { api } from "../../api";
 import { Course, FileLink, Lecture } from "../../types";
 import { Empty, ErrorAlert, formatSize } from "../../components/ui";
+import PageIntro from "../../components/PageIntro";
 
 export default function StudentCourseDetail() {
   const { id } = useParams();
@@ -38,35 +39,20 @@ export default function StudentCourseDetail() {
 
   return (
     <>
-      <div className="muted"><Link to="/student/courses">← Мои курсы</Link></div>
-      <h1>{course.title}</h1>
-      <p className="muted">{course.description}</p>
+      <div className="back-link"><Link to="/student/courses">← Мои курсы</Link></div>
+      <PageIntro eyebrow="Материалы курса" title={course.title} description={course.description || "Лекции и материалы для подготовки."} />
       <ErrorAlert message={error} />
 
-      <h2>Лекции</h2>
-      <div className="card" style={{ padding: 0 }}>
+      <h2 className="section-heading">Лекции и материалы <span className="section-count">{lectures.length}</span></h2>
+      <div className="lecture-list">
         {lectures.length === 0 ? (
-          <Empty text="Лекций пока нет" />
+          <div className="card"><Empty text="Лекций пока нет" /></div>
         ) : (
-          <div className="table-wrapper">
-            <table>
-              <thead>
-                <tr><th>Название</th><th>Тип</th><th>Размер</th><th></th></tr>
-              </thead>
-              <tbody>
-                {lectures.map((l) => (
-                  <tr key={l.id}>
-                    <td>{l.title}</td>
-                    <td className="muted">{l.contentType.startsWith("video/") ? "Видео" : l.contentType === "application/pdf" ? "PDF" : l.contentType}</td>
-                    <td>{formatSize(l.sizeBytes)}</td>
-                    <td style={{ textAlign: "right" }}>
-                      <button className="small" onClick={() => openLecture(l.id)}>Открыть</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          lectures.map((l, index) => <article className="lecture-item" key={l.id}>
+            <span className="lecture-index">{String(index + 1).padStart(2, "0")}</span>
+            <div className="lecture-copy"><h3>{l.title}</h3><p>{l.contentType.startsWith("video/") ? "Видео" : l.contentType === "application/pdf" ? "PDF" : l.contentType} · {formatSize(l.sizeBytes)}</p></div>
+            <button className="secondary small" onClick={() => openLecture(l.id)}>Открыть ↗</button>
+          </article>)
         )}
       </div>
     </>

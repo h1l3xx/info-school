@@ -1,6 +1,7 @@
 import { FormEvent, useState } from "react";
 import { api } from "../api";
 import { ErrorAlert } from "../components/ui";
+import PageIntro from "../components/PageIntro";
 
 export default function ChangePassword() {
   const [currentPassword, setCurrentPassword] = useState("");
@@ -52,7 +53,7 @@ export default function ChangePassword() {
 
   return (
     <>
-      <h1>Смена пароля</h1>
+      <PageIntro eyebrow="Профиль / безопасность" title="Смена пароля" description="Обновите пароль для доступа к учебной платформе." />
       <ErrorAlert message={error} />
       {success && (
         <div className="alert success">

@@ -4,6 +4,7 @@ import { api } from "../../api";
 import { Assignment } from "../../types";
 import { Empty, ErrorAlert, StatusBadge } from "../../components/ui";
 import { isOverdue } from "../../utils/date";
+import PageIntro from "../../components/PageIntro";
 
 export default function StudentAssignments() {
   const [assignments, setAssignments] = useState<Assignment[]>([]);
@@ -17,50 +18,33 @@ export default function StudentAssignments() {
 
   return (
     <>
-      <h1>Домашние задания</h1>
+      <PageIntro eyebrow="Практика / ЕГЭ" title="Домашние задания" description="Решайте задачи, следите за сроками и возвращайтесь к проверенным работам." />
       <ErrorAlert message={error} />
-      <div className="card" style={{ padding: 0 }}>
+      <div className="assignment-list">
         {assignments.length === 0 ? (
-          <Empty text="Заданий пока нет" />
+          <div className="card"><Empty text="Заданий пока нет" /></div>
         ) : (
-          <div className="table-wrapper">
-            <table>
-              <thead>
-                <tr><th>Задание</th><th>Срок сдачи</th><th>Статус</th><th>Оценка</th><th></th></tr>
-              </thead>
-              <tbody>
-                {assignments.map((a) => {
+          assignments.map((a) => {
                   const overdue = isOverdue(a.dueDate) && a.status === "NOT_SUBMITTED";
                   return (
-                    <tr key={a.id} style={overdue ? { background: "var(--danger-bg)" } : undefined}>
-                      <td>
-                        <span className="muted" style={{ marginRight: 6 }}>№{a.homeworkNumber}</span>{a.homeworkTitle}
-                        {a.correctionAvailable && (
-                          <span className="badge yellow" style={{ marginLeft: 8 }}>Доступна работа над ошибками</span>
-                        )}
-                        {overdue && (
-                          <span className="badge red" style={{ marginLeft: 8 }}>Просрочено</span>
-                        )}
-                      </td>
-                      <td className="muted">
-                        {a.dueDate ? new Date(a.dueDate).toLocaleDateString("ru-RU") : "—"}
-                        {a.dueDateOverride && <div>Индивидуальный срок</div>}
-                      </td>
-                      <td><StatusBadge status={a.status} /></td>
-                      <td>{a.grade ?? "—"}</td>
-                      <td style={{ textAlign: "right" }}>
-                        <Link to={`/student/assignments/${a.id}/test`}>
-                          <button className="small">
-                            {a.correctionAvailable ? "Исправить ошибки" : a.status === "NOT_SUBMITTED" ? "Выполнить" : "Открыть"}
-                          </button>
-                        </Link>
-                      </td>
-                    </tr>
+                    <article className={`assignment-card ${overdue ? "is-overdue" : ""}`} key={a.id}>
+                      <div className="assignment-number">ДЗ №{a.homeworkNumber}</div>
+                      <div className="assignment-main">
+                        <h2>{a.homeworkTitle}</h2>
+                        <div className="assignment-meta">
+                          <span>Срок: {a.dueDate ? new Date(a.dueDate).toLocaleDateString("ru-RU") : "не ограничен"}{a.dueDateOverride ? " · индивидуальный" : ""}</span>
+                          <StatusBadge status={a.status} />
+                          {a.grade != null && <span>Оценка: {a.grade}{a.maxScore != null ? ` / ${a.maxScore}` : ""}</span>}
+                        </div>
+                        {a.correctionAvailable && <span className="badge yellow">Доступна работа над ошибками</span>}
+                        {overdue && <span className="badge red">Просрочено</span>}
+                      </div>
+                      <Link className="assignment-link" to={`/student/assignments/${a.id}/test`}>
+                        {a.correctionAvailable ? "Исправить ошибки" : a.status === "NOT_SUBMITTED" ? "Выполнить" : "Открыть"}<span aria-hidden="true">↗</span>
+                      </Link>
+                    </article>
                   );
-                })}
-              </tbody>
-            </table>
-          </div>
+                })
         )}
       </div>
     </>

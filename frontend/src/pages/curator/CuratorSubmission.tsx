@@ -5,6 +5,7 @@ import { SubmissionDetails } from "../../types";
 import { ErrorAlert, StatusBadge, formatDate } from "../../components/ui";
 import AttachmentGallery from "../../components/AttachmentGallery";
 import { attachmentsForQuestion } from "../../utils/studentAttempt";
+import PageIntro from "../../components/PageIntro";
 
 interface QuestionReview {
   questionId: number;
@@ -111,8 +112,8 @@ export default function CuratorSubmission() {
 
   return (
     <>
-      <div className="muted"><Link to="/curator/assignments">← К заданиям</Link></div>
-      <h1>Проверка решения</h1>
+      <div className="back-link"><Link to="/curator/assignments">← К заданиям</Link></div>
+      <PageIntro eyebrow="Проверка / работа ученика" title="Проверка решения" description="Сверьте ответы и оцените открытые вопросы перед сохранением результата." />
       <ErrorAlert message={error} />
 
       <div className="card">

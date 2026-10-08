@@ -2,6 +2,7 @@ import { Link, useParams } from "react-router-dom";
 import { useApiResource } from "../../hooks/useApiResource";
 import { ParentDetail, StudentStats } from "../../types";
 import { Empty, ErrorAlert } from "../../components/ui";
+import PageIntro from "../../components/PageIntro";
 
 function StatsGrid({ stats }: { stats: StudentStats }) {
   const items: [string, string | number][] = [
@@ -32,14 +33,14 @@ export default function AdminParentDetail() {
 
   return (
     <>
-      <div className="muted"><Link to="/admin/users">← К пользователям</Link></div>
-      <h1>{detail.parent.fullName}</h1>
+      <div className="back-link"><Link to="/admin/users">← К пользователям</Link></div>
+      <PageIntro eyebrow="Пользователи / родитель" title={detail.parent.fullName} description="Связанные ученики и их учебный прогресс." />
 
-      <div className="card">
-        <div><strong>Email:</strong> {detail.parent.email}</div>
-        <div><strong>Роль:</strong> Родитель</div>
-        <div><strong>ID:</strong> {detail.parent.id}</div>
-        <div><strong>Детей:</strong> {detail.children.length}</div>
+      <div className="card profile-strip">
+        <div><span>Email</span><strong>{detail.parent.email}</strong></div>
+        <div><span>Роль</span><strong>Родитель</strong></div>
+        <div><span>ID</span><strong>{detail.parent.id}</strong></div>
+        <div><span>Детей</span><strong>{detail.children.length}</strong></div>
       </div>
 
       {detail.children.length === 0 ? (

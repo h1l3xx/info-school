@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { Course } from "../../types";
 import { Empty, ErrorAlert } from "../../components/ui";
+import PageIntro from "../../components/PageIntro";
 
 export default function AdminCourses() {
   const [courses, setCourses] = useState<Course[]>([]);
@@ -48,11 +49,11 @@ export default function AdminCourses() {
 
   return (
     <>
-      <h1>Курсы</h1>
+      <PageIntro eyebrow="Администрирование / обучение" title="Курсы" description="Создавайте учебные направления и управляйте материалами и заданиями." />
       <ErrorAlert message={error} />
 
-      <div className="card">
-        <h2 style={{ marginTop: 0 }}>Новый курс</h2>
+      <details className="card admin-action-card admin-course-form">
+        <summary>Создать курс <span aria-hidden="true">＋</span></summary>
         <form onSubmit={createCourse}>
           <div className="field">
             <label>Название</label>
@@ -64,24 +65,27 @@ export default function AdminCourses() {
           </div>
           <button type="submit">Создать курс</button>
         </form>
-      </div>
+      </details>
 
+      <h2 className="section-heading">Список курсов <span className="section-count">{courses.length}</span></h2>
       {courses.length === 0 ? (
         <div className="card"><Empty text="Курсов пока нет" /></div>
       ) : (
-        courses.map((c) => (
-          <div className="card" key={c.id}>
-            <div className="toolbar" style={{ marginBottom: 6 }}>
-              <h2 style={{ margin: 0 }}>
-                <Link to={`/admin/courses/${c.id}`}>{c.title}</Link>
-              </h2>
-              <div>
-                <button className="danger small" onClick={() => removeCourse(c.id)}>Удалить</button>
+        <div className="admin-course-grid">
+          {courses.map((c) => (
+            <div className="card admin-course-card" key={c.id}>
+              <div className="toolbar" style={{ marginBottom: 6 }}>
+                <h2 style={{ margin: 0 }}>
+                  <Link to={`/admin/courses/${c.id}`}>{c.title}</Link>
+                </h2>
+                <div>
+                  <button className="danger small" onClick={() => removeCourse(c.id)}>Удалить</button>
+                </div>
               </div>
+              <div className="muted">{c.description || "Без описания"}</div>
             </div>
-            <div className="muted">{c.description || "Без описания"}</div>
-          </div>
-        ))
+          ))}
+        </div>
       )}
     </>
   );
