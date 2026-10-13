@@ -141,22 +141,6 @@
 }
 
 .login-card { width: 100%; }
-.login-panel .design-switch-login {
-  display: block;
-  width: fit-content;
-  margin-top: 18px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--login-blue);
-  font-size: 13px;
-  font-weight: 700;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  box-shadow: none;
-}
-.login-panel .design-switch-login:hover { background: none; color: var(--login-deep); }
-
 .login-wrap .alert.error {
   border-color: #edcbc7;
   background: #fbeeed;

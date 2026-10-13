@@ -2,11 +2,9 @@ import { FormEvent, useState } from "react";
 import { useAuth } from "../auth";
 import { ErrorAlert } from "../components/ui";
 import BrandMark from "../components/BrandMark";
-import { useDesign } from "../design";
 
 export default function LoginPage() {
   const { login } = useAuth();
-  const { design, toggleDesign } = useDesign();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -25,26 +23,6 @@ export default function LoginPage() {
       setBusy(false);
     }
   }
-
-  if (design === "classic") return (
-    <div className="login-wrap classic-login">
-      <form className="login-card" onSubmit={onSubmit}>
-        <h1>Вход</h1>
-        <div className="sub">Платформа обучения</div>
-        <ErrorAlert message={error} />
-        <div className="field">
-          <label htmlFor="email">Email</label>
-          <input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required autoFocus />
-        </div>
-        <div className="field">
-          <label htmlFor="password">Пароль</label>
-          <input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
-        </div>
-        <button type="submit" disabled={busy}>{busy ? "Вход…" : "Войти"}</button>
-      </form>
-      <button className="design-switch-login" type="button" onClick={toggleDesign} aria-pressed="false">Попробовать новый дизайн ↗</button>
-    </div>
-  );
 
   return (
     <main className="login-wrap">
@@ -118,7 +96,6 @@ export default function LoginPage() {
           </form>
 
           <p className="login-help">Нет доступа? Учётную запись создаёт администратор платформы.</p>
-          <button className="design-switch-login" type="button" onClick={toggleDesign} aria-pressed="true">Вернуть прежний дизайн</button>
         </div>
       </section>
     </main>

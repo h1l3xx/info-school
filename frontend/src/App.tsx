@@ -22,7 +22,6 @@ import CuratorSubmission from "./pages/curator/CuratorSubmission";
 import ParentHome from "./pages/parent/ParentHome";
 import ChangePassword from "./pages/ChangePassword";
 import BrandMark from "./components/BrandMark";
-import { useDesign } from "./design";
 
 const HOME_BY_ROLE: Record<string, string> = {
   ADMIN: "/admin/courses",
@@ -77,11 +76,6 @@ const icon = {
       <path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4" /><path d="m21 2-9.6 9.6" /><circle cx="7.5" cy="15.5" r="5.5" />
     </svg>
   ),
-  design: (
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="3" y="3" width="8" height="8" rx="1" /><rect x="13" y="3" width="8" height="8" rx="1" /><rect x="3" y="13" width="8" height="8" rx="1" /><rect x="13" y="13" width="8" height="8" rx="1" />
-    </svg>
-  ),
   menu: (
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <line x1="3" y1="12" x2="21" y2="12" /><line x1="3" y1="6" x2="21" y2="6" /><line x1="3" y1="18" x2="21" y2="18" />
@@ -116,7 +110,6 @@ function initials(fullName: string): string {
 function Nav() {
   const { user, logout } = useAuth();
   const { theme, toggle } = useTheme();
-  const { design, toggleDesign } = useDesign();
   const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
@@ -140,7 +133,7 @@ function Nav() {
       <div className={`mobile-overlay ${menuOpen ? 'active' : ''}`} onClick={closeMenu} />
       <aside id="primary-navigation" className={`sidebar ${menuOpen ? 'open' : ''}`}>
         <div className="brand">
-          {design === "new" ? <><span className="brand-mark"><BrandMark /></span><span className="brand-copy">Платформа обучения</span></> : "Платформа обучения"}
+          <span className="brand-mark"><BrandMark /></span><span className="brand-copy">Платформа обучения</span>
         </div>
         {user.role === "ADMIN" && (
           <>
@@ -166,9 +159,6 @@ function Nav() {
         {user.role === "PARENT" && <NavLink to="/parent" onClick={closeMenu}>{icon.heart} Мои дети</NavLink>}
         <div className="spacer" />
         <NavLink to="/change-password" onClick={closeMenu}>{icon.key} Сменить пароль</NavLink>
-        <button className="theme-toggle design-toggle" type="button" onClick={toggleDesign} aria-pressed={design === "new"}>
-          {icon.design}{design === "new" ? "Прежний дизайн" : "Новый дизайн"}
-        </button>
         <button className="theme-toggle" onClick={toggle}>
           {theme === "dark" ? icon.sun : icon.moon}
           {theme === "dark" ? "Светлая тема" : "Тёмная тема"}
