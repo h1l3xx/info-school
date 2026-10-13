@@ -35,7 +35,7 @@ export default function QuestionAttachment({
       </span>
       <span>
         <strong>{label ?? "Прикреплённый файл"}</strong>
-        <small>Открыть в новой вкладке</small>
+        <small>Открыть или скачать файл</small>
       </span>
       <span className="question-file-arrow" aria-hidden="true">↗</span>
     </a>

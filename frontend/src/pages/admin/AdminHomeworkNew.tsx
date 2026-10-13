@@ -8,6 +8,15 @@ import FilePicker from "../../components/FilePicker";
 import QuestionAttachment from "../../components/QuestionAttachment";
 import SearchSelect from "../../components/SearchSelect";
 
+const QUESTION_FILE_ACCEPT = [
+  "image/png", "image/jpeg", "image/webp", "image/gif",
+  "video/mp4", "video/webm", "application/pdf",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ".xls", ".xlsx", ".xlsm", ".xlsb", ".xlt", ".xltx", ".xltm", ".xla", ".xlam",
+  ".csv", ".tsv", ".ods",
+  ".doc", ".docx", ".docm", ".dot", ".dotx", ".dotm", ".rtf", ".odt", ".txt",
+].join(",");
+
 interface DraftQuestion {
   id?: number;
   type: QuestionType;
@@ -434,8 +443,8 @@ export default function AdminHomeworkNew() {
                   file,
                   keepExistingFile: file ? false : Boolean(q.existingFileUrl),
                 })}
-                accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation"
-                hint="PNG, JPEG, WebP и GIF будут показаны прямо в задании"
+                accept={QUESTION_FILE_ACCEPT}
+                hint="Изображения видны прямо в задании; поддерживаются также Excel, Word, TXT, CSV/TSV, PDF, PPTX и видео"
               />
               {q.existingFileUrl && q.keepExistingFile && !q.file && (
                 <div style={{ marginTop: 10 }}>

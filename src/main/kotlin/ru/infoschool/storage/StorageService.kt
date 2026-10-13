@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import ru.infoschool.config.S3Config
 import java.io.InputStream
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -101,7 +102,48 @@ object FileValidation {
         "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         "image/png", "image/jpeg",
     )
-    val homeworkAttachmentTypes = lectureTypes + setOf("image/webp", "image/gif")
+    private val documentAttachmentTypes = mapOf(
+        // Excel: книги, шаблоны, надстройки и текстовые таблицы.
+        "xls" to "application/vnd.ms-excel",
+        "xlsx" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "xlsm" to "application/vnd.ms-excel.sheet.macroEnabled.12",
+        "xlsb" to "application/vnd.ms-excel.sheet.binary.macroEnabled.12",
+        "xlt" to "application/vnd.ms-excel.template",
+        "xltx" to "application/vnd.openxmlformats-officedocument.spreadsheetml.template",
+        "xltm" to "application/vnd.ms-excel.template.macroEnabled.12",
+        "xla" to "application/vnd.ms-excel",
+        "xlam" to "application/vnd.ms-excel.addin.macroEnabled.12",
+        "csv" to "text/csv",
+        "tsv" to "text/tab-separated-values",
+        "ods" to "application/vnd.oasis.opendocument.spreadsheet",
+        // Word: документы и шаблоны, включая форматы с макросами.
+        "doc" to "application/msword",
+        "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "docm" to "application/vnd.ms-word.document.macroEnabled.12",
+        "dot" to "application/msword",
+        "dotx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.template",
+        "dotm" to "application/vnd.ms-word.template.macroEnabled.12",
+        "rtf" to "application/rtf",
+        "odt" to "application/vnd.oasis.opendocument.text",
+        "txt" to "text/plain",
+    )
+    private val existingHomeworkAttachmentTypes = lectureTypes + setOf("image/webp", "image/gif")
+    val homeworkAttachmentTypes = existingHomeworkAttachmentTypes + documentAttachmentTypes.values
+
+    /** Для Office браузер может прислать пустой или общий MIME; расширение задаёт тип в хранилище. */
+    fun homeworkAttachmentContentType(fileName: String, reportedType: String?): String? {
+        val extension = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return documentAttachmentTypes[extension]
+            ?: reportedType?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
+                ?.takeIf { it in existingHomeworkAttachmentTypes }
+    }
+
+    fun checkHomeworkAttachment(fileName: String, reportedType: String?, sizeBytes: Long, maxSizeMb: Long): String? {
+        val contentType = homeworkAttachmentContentType(fileName, reportedType)
+            ?: return "Недопустимый формат файла: $fileName"
+        return check(contentType, sizeBytes, homeworkAttachmentTypes, maxSizeMb)
+    }
+
     val submissionTypes = setOf(
         "application/pdf", "application/zip", "application/x-zip-compressed",
         "image/png", "image/jpeg", "text/plain",

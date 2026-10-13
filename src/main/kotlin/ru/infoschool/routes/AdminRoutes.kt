@@ -283,7 +283,7 @@ fun Route.adminRoutes(
                         }
 
                         multipart.files.values.forEach { file ->
-                            FileValidation.check(file.contentType, file.size, FileValidation.homeworkAttachmentTypes, config.upload.maxLectureSizeMb)
+                            FileValidation.checkHomeworkAttachment(file.fileName, file.contentType, file.size, config.upload.maxLectureSizeMb)
                                 ?.let { return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse(it)) }
                         }
 
@@ -298,12 +298,13 @@ fun Route.adminRoutes(
                             val fileKey = "file_$index"
                             val file = multipart.files[fileKey]
                             if (file != null) {
-                                FileValidation.check(file.contentType, file.size, FileValidation.homeworkAttachmentTypes, config.upload.maxLectureSizeMb)
+                                val contentType = FileValidation.homeworkAttachmentContentType(file.fileName, file.contentType)!!
+                                FileValidation.checkHomeworkAttachment(file.fileName, file.contentType, file.size, config.upload.maxLectureSizeMb)
                                     ?.let { return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse(it)) }
                                 val key = storage.upload(
-                                    storage.homeworksBucket, file.fileName, file.contentType!!, file.stream(), file.size,
+                                    storage.homeworksBucket, file.fileName, contentType, file.stream(), file.size,
                                 )
-                                homeworkService.attachFileToQuestion(question.id, key, file.contentType, file.size)
+                                homeworkService.attachFileToQuestion(question.id, key, contentType, file.size)
                             }
                         }
 
@@ -365,7 +366,7 @@ fun Route.adminRoutes(
                             }
                         }
                         multipart.files.values.forEach { file ->
-                            FileValidation.check(file.contentType, file.size, FileValidation.homeworkAttachmentTypes, config.upload.maxLectureSizeMb)
+                            FileValidation.checkHomeworkAttachment(file.fileName, file.contentType, file.size, config.upload.maxLectureSizeMb)
                                 ?.let { return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse(it)) }
                         }
 
@@ -377,10 +378,11 @@ fun Route.adminRoutes(
                         val questions = homeworkService.homeworkQuestionsFull(id)
                         questions.forEachIndexed { index, question ->
                             multipart.files["file_$index"]?.let { file ->
+                                val contentType = FileValidation.homeworkAttachmentContentType(file.fileName, file.contentType)!!
                                 val key = storage.upload(
-                                    storage.homeworksBucket, file.fileName, file.contentType!!, file.stream(), file.size,
+                                    storage.homeworksBucket, file.fileName, contentType, file.stream(), file.size,
                                 )
-                                homeworkService.attachFileToQuestion(question.id, key, file.contentType, file.size)
+                                homeworkService.attachFileToQuestion(question.id, key, contentType, file.size)
                             }
                         }
                         call.respond(homework)
