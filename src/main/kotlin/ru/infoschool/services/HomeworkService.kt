@@ -401,7 +401,9 @@ class HomeworkService(
 
         return (HomeworkAssignments innerJoin Homeworks)
             .join(Users, JoinType.INNER, HomeworkAssignments.studentId, Users.id)
-            .selectAll().where { condition }.map { row ->
+            .selectAll().where { condition }
+            .orderBy(HomeworkAssignments.assignedAt to SortOrder.DESC, HomeworkAssignments.id to SortOrder.DESC)
+            .map { row ->
                 val submission = latestSubmission[row[HomeworkAssignments.id].value]
                 val homeworkId = row[Homeworks.id].value
                 val baseDueDate = row[Homeworks.dueDate]

@@ -117,6 +117,20 @@ class HomeworkServiceTest {
     }
 
     @Test
+    fun `student assignments include new work and recent preview shows newest first`() = runBlocking {
+        val homeworks = (1..12).map { service.createHomework(homework(questionText = "Вопрос $it"), adminId) }
+        homeworks.take(10).forEach { service.assign(it.id, studentId, curatorId) }
+        clock.advanceSeconds(60)
+        homeworks.drop(10).forEach { service.assign(it.id, studentId, curatorId) }
+
+        val assignments = service.assignmentsOfStudent(studentId)
+        assertEquals(12, assignments.size)
+        assertEquals((12 downTo 1).toList(), assignments.map { it.homeworkNumber })
+        assertEquals((12 downTo 3).toList(), assignments.take(10).map { it.homeworkNumber })
+        assertNull(service.assign(homeworks.last().id, studentId, curatorId))
+    }
+
+    @Test
     fun `expired timer submits last server draft instead of late client answer`() = runBlocking {
         val homework = service.createHomework(homework(durationMinutes = 1), adminId)
         val assignmentId = service.assign(homework.id, studentId, curatorId)!!
