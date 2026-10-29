@@ -444,7 +444,7 @@ fun Route.adminRoutes(
                 val curators = userService.curatorsOf(id)
                 val courses = courseService.coursesOfStudent(id)
                 val stats = statsService.studentStats(id)
-                val assignments = homeworkService.assignmentsOfStudent(id).take(10)
+                val assignments = homeworkService.assignmentsOfStudent(id)
                 
                 if (stats == null) {
                     call.respond(HttpStatusCode.NotFound, ErrorResponse("Статистика не найдена"))

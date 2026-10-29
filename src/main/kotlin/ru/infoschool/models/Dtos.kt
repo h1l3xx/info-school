@@ -355,6 +355,7 @@ data class StudentDetailDto(
     val curators: List<UserDto>,
     val courses: List<CourseDto>,
     val stats: StudentStatsDto,
+    /** Полный список назначений; имя поля сохранено для совместимости с клиентами API. */
     val recentAssignments: List<AssignmentDto>,
 )
 

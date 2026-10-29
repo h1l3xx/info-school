@@ -214,7 +214,7 @@ export default function AdminStudentDetail() {
         )}
       </div>
 
-      <h2>Последние назначения</h2>
+      <h2>Все назначения <span className="section-count">{detail.recentAssignments.length}</span></h2>
       <div className="card" style={{ padding: 0 }}>
         {detail.recentAssignments.length === 0 ? (
           <Empty text="Нет назначенных заданий" />
