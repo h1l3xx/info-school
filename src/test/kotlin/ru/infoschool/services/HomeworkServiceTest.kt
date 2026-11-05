@@ -290,6 +290,30 @@ class HomeworkServiceTest {
     }
 
     @Test
+    fun `control task can be submitted with a file and no text`() = runBlocking {
+        val request = homework(maxAttempts = 1).copy(questions = listOf(
+            QuestionRequest(type = "TEXT_AUTO", text = "Исходная задача", correctAnswer = "42", analogText = "Новый вариант"),
+        ))
+        val homework = service.createHomework(request, adminId)
+        val assignmentId = service.assign(homework.id, studentId, curatorId)!!
+        val questionId = service.homeworkQuestionsFull(homework.id).single().id
+        service.submitAnswers(assignmentId, listOf(AnswerRequest(questionId, "ошибка")), "")
+        service.startAttempt(assignmentId)
+        service.submitAnswers(assignmentId, listOf(AnswerRequest(questionId, "42")), "")
+        val controlId = service.latestControlSession(assignmentId)!!.id
+        val fileOnly = SubmitControlRequest(listOf(AnswerRequest(questionId, "")))
+        assertFalse(service.submitControl(controlId, fileOnly))
+
+        service.addControlAttachment(controlId, questionId, "solution.py", "solution.py", "text/plain", 123)
+        assertTrue(service.submitControl(controlId, fileOnly))
+        val curatorView = service.controlSession(controlId, includeExpectedAnswer = true)!!
+        assertEquals("SUBMITTED", curatorView.status)
+        assertEquals("", curatorView.questions.single().answer)
+        assertEquals("solution.py", curatorView.questions.single().attachments.single().originalName)
+        assertTrue(service.reviewControl(controlId, curatorId, ReviewControlRequest("MASTERED")))
+    }
+
+    @Test
     fun `bank analog is private and stays fixed across bank edits and homework revisions`() = runBlocking {
         val bankId = transaction {
             BankTasks.insertAndGetId {

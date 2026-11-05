@@ -123,7 +123,7 @@ fun Route.studentRoutes(
                 if (homeworkService.submitControl(sessionId, request)) {
                     call.respond(HttpStatusCode.NoContent)
                 } else {
-                    call.respond(HttpStatusCode.Conflict, ErrorResponse("Заполните все контрольные задачи или обновите страницу"))
+                    call.respond(HttpStatusCode.Conflict, ErrorResponse("Добавьте ответ или файл к каждой контрольной задаче либо обновите страницу"))
                 }
             }
 

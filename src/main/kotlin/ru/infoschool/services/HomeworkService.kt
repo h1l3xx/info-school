@@ -1376,9 +1376,11 @@ class HomeworkService(
         if (session[ControlSessions.status] != ControlStatus.READY) return@dbQuery false
         val expectedIds = ControlAnswers.selectAll().where { ControlAnswers.sessionId eq sessionId }
             .map { it[ControlAnswers.questionId].value }.toSet()
+        val questionIdsWithFiles = ControlAttachments.selectAll().where { ControlAttachments.sessionId eq sessionId }
+            .map { it[ControlAttachments.questionId].value }.toSet()
         if (expectedIds.isEmpty() || request.answers.size != expectedIds.size ||
             request.answers.map { it.questionId }.toSet() != expectedIds ||
-            request.answers.any { it.answer.isBlank() || it.answer.length > MAX_ANSWER_LENGTH }
+            request.answers.any { it.answer.length > MAX_ANSWER_LENGTH || (it.answer.isBlank() && it.questionId !in questionIdsWithFiles) }
         ) return@dbQuery false
         request.answers.forEach { item ->
             ControlAnswers.update({

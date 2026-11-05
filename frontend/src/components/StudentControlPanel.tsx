@@ -18,8 +18,8 @@ export default function StudentControlPanel({ session, onRefresh }: { session: C
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (session.questions.some((question) => !answers[question.questionId]?.trim())) {
-      setError("Заполните решение каждой контрольной задачи");
+    if (session.questions.some((question) => !answers[question.questionId]?.trim() && !(files[question.questionId]?.length))) {
+      setError("Добавьте текст решения или файл к каждой контрольной задаче");
       return;
     }
     setBusy(true);
@@ -88,7 +88,7 @@ export default function StudentControlPanel({ session, onRefresh }: { session: C
             {question.fileUrl && <QuestionAttachment url={question.fileUrl} contentType={question.fileContentType} alt={`Файл к контрольной задаче ${index + 1}`} />}
             {session.status === "READY" ? (
               <>
-                <textarea rows={4} value={answers[question.questionId] ?? ""} onChange={(event) => setAnswers((current) => ({ ...current, [question.questionId]: event.target.value }))} placeholder="Ваше решение" />
+                <textarea rows={4} value={answers[question.questionId] ?? ""} onChange={(event) => setAnswers((current) => ({ ...current, [question.questionId]: event.target.value }))} placeholder="Ваше решение (можно оставить пустым, если прикреплён файл)" />
                 <div className="field" style={{ marginTop: 12 }}>
                   <label>Файлы к решению (до {MAX_SOLUTION_IMAGES_PER_QUESTION})</label>
                   <input type="file" multiple accept={SOLUTION_FILE_ACCEPT} disabled={busy || (files[question.questionId]?.length ?? 0) >= MAX_SOLUTION_IMAGES_PER_QUESTION} onChange={(event) => { void upload(question.questionId, event.target.files); event.currentTarget.value = ""; }} />
