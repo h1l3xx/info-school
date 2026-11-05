@@ -36,6 +36,7 @@ data class UploadConfig(
 
 data class RateLimitConfig(
     val loginPerMinute: Long,
+    val refreshPerMinute: Long,
     val apiPerMinute: Long,
 )
 
@@ -94,6 +95,7 @@ data class AppConfig(
                 ),
                 rateLimit = RateLimitConfig(
                     loginPerMinute = rate.property("loginPerMinute").getString().toLong(),
+                    refreshPerMinute = rate.property("refreshPerMinute").getString().toLong(),
                     apiPerMinute = rate.property("apiPerMinute").getString().toLong(),
                 ),
                 adminSeed = AdminSeedConfig(

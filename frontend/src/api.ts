@@ -58,7 +58,7 @@ export async function api<T>(
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
 
-  if (res.status === 401 && retry && (await refreshTokens())) {
+  if (res.status === 401 && retry && path !== "/api/auth/login" && (await refreshTokens())) {
     return api<T>(path, options, false);
   }
 
