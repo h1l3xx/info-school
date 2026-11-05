@@ -68,6 +68,7 @@ export default function CuratorControl() {
           <div className="card">
             <strong>Первое ДЗ: {original?.submission.grade ?? original?.submission.autoScore ?? "—"} баллов</strong>
             <p className="muted">РНО не меняет первоначальную оценку. Итог «усвоено / нужна помощь» сохраняется отдельно.</p>
+            <p className="muted">Файлы ученика скачиваются без предпросмотра. Код Python открывайте как текст; не запускайте его на своём компьютере.</p>
             {session.status === "SUBMITTED" && <span className="badge yellow">Ожидает вашей проверки</span>}
             {session.status === "MASTERED" && <span className="badge green">Усвоено</span>}
             {session.status === "NEEDS_HELP" && <span className="badge red">Нужна помощь</span>}

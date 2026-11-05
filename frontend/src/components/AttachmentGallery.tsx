@@ -12,13 +12,9 @@ export default function AttachmentGallery({ attachments, onRemove }: Props) {
     <div className="attachment-gallery">
       {attachments.map((attachment) => (
         <div className="attachment-card" key={attachment.id}>
-          {attachment.contentType.startsWith("image/") ? (
-            <a href={attachment.url} target="_blank" rel="noreferrer">
-              <img src={attachment.url} alt={attachment.originalName} />
-            </a>
-          ) : <div className="attachment-file-icon" aria-hidden="true">📎</div>}
+          <div className="attachment-file-icon" aria-hidden="true">{attachment.contentType.startsWith("image/") ? "🖼️" : "📎"}</div>
           <div className="attachment-meta">
-            <a href={attachment.url} target="_blank" rel="noreferrer" download={attachment.originalName}>{attachment.originalName}</a>
+            <a href={attachment.url} download={attachment.originalName}>{attachment.originalName}</a>
             <span className="muted">{formatSize(attachment.sizeBytes)}</span>
           </div>
           {onRemove && (
