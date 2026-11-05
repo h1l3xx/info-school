@@ -38,6 +38,7 @@ data class RateLimitConfig(
     val loginPerMinute: Long,
     val refreshPerMinute: Long,
     val apiPerMinute: Long,
+    val authenticatedApiPerIpMinute: Long,
 )
 
 data class AdminSeedConfig(
@@ -97,6 +98,7 @@ data class AppConfig(
                     loginPerMinute = rate.property("loginPerMinute").getString().toLong(),
                     refreshPerMinute = rate.property("refreshPerMinute").getString().toLong(),
                     apiPerMinute = rate.property("apiPerMinute").getString().toLong(),
+                    authenticatedApiPerIpMinute = rate.property("authenticatedApiPerIpMinute").getString().toLong(),
                 ),
                 adminSeed = AdminSeedConfig(
                     email = admin.property("email").getString(),

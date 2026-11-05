@@ -22,6 +22,7 @@ import io.ktor.server.plugins.PayloadTooLargeException
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.path
 import io.ktor.server.response.respond
+import io.ktor.server.response.header
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.route
@@ -46,6 +47,7 @@ import ru.infoschool.routes.studentRoutes
 import ru.infoschool.routes.taskBankRoutes
 import ru.infoschool.routes.topicRoutes
 import ru.infoschool.security.JwtService
+import ru.infoschool.security.ApiThrottle
 import ru.infoschool.services.CourseService
 import ru.infoschool.services.HomeworkService
 import ru.infoschool.services.TaskBankService
@@ -55,7 +57,6 @@ import ru.infoschool.services.TopicService
 import ru.infoschool.services.UserService
 import ru.infoschool.storage.StorageService
 import java.io.IOException
-import java.time.Duration
 
 fun main(args: Array<String>) = EngineMain.main(args)
 
@@ -147,12 +148,16 @@ fun Application.module() {
         }
     }
 
-    // Общий rate limit на API (по IP), счётчики в Redis
+    val apiThrottle = ApiThrottle(redis, jwtService, config.rateLimit)
+    // Для проверенного JWT лимит по пользователю; отдельный высокий IP-порог
+    // защищает сервер, не блокируя целый класс за общим NAT.
     install(createApplicationPlugin("ApiRateLimiter") {
         onCall { call ->
             if (call.request.path().startsWith("/api/")) {
                 val ip = call.request.origin.remoteHost
-                if (redis.isRateLimited("api:$ip", config.rateLimit.apiPerMinute, Duration.ofMinutes(1))) {
+                val retryAfter = apiThrottle.retryAfterMs(call.request.headers[HttpHeaders.Authorization], ip)
+                if (retryAfter > 0) {
+                    call.response.header(HttpHeaders.RetryAfter, ((retryAfter + 999) / 1000).toString())
                     call.respond(HttpStatusCode.TooManyRequests, ErrorResponse("Превышен лимит запросов"))
                 }
             }
