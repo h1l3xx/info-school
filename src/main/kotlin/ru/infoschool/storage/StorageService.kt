@@ -97,6 +97,16 @@ class StorageService(private val config: S3Config) : HomeworkStorage {
 
 /** Валидация загружаемых файлов: допустимые типы и размер. */
 object FileValidation {
+    fun checkSolutionVideo(fileName: String, contentType: String?, sizeBytes: Long, maxSizeMb: Long): String? {
+        val extension = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        val expectedType = when (extension) {
+            "mp4" -> "video/mp4"
+            "webm" -> "video/webm"
+            else -> return "Видеоразбор должен быть в формате MP4 или WebM"
+        }
+        return check(contentType, sizeBytes, setOf(expectedType), maxSizeMb)
+    }
+
     val lectureTypes = setOf(
         "video/mp4", "video/webm", "application/pdf",
         "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -116,6 +126,7 @@ object FileValidation {
         "csv" to "text/csv",
         "tsv" to "text/tab-separated-values",
         "ods" to "application/vnd.oasis.opendocument.spreadsheet",
+        "odp" to "application/vnd.oasis.opendocument.presentation",
         // Word: документы и шаблоны, включая форматы с макросами.
         "doc" to "application/msword",
         "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -126,6 +137,7 @@ object FileValidation {
         "rtf" to "application/rtf",
         "odt" to "application/vnd.oasis.opendocument.text",
         "txt" to "text/plain",
+        "py" to "text/plain",
     )
     private val existingHomeworkAttachmentTypes = lectureTypes + setOf("image/webp", "image/gif")
     val homeworkAttachmentTypes = existingHomeworkAttachmentTypes + documentAttachmentTypes.values
@@ -152,6 +164,36 @@ object FileValidation {
     val submissionImageTypes = setOf(
         "image/png", "image/jpeg", "image/webp", "image/gif",
     )
+    private val submissionFileTypes = mapOf(
+        "py" to "text/plain", "txt" to "text/plain",
+        "csv" to "text/csv", "tsv" to "text/tab-separated-values",
+        "xls" to "application/vnd.ms-excel",
+        "xlsx" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ods" to "application/vnd.oasis.opendocument.spreadsheet",
+        "odt" to "application/vnd.oasis.opendocument.text",
+        "odp" to "application/vnd.oasis.opendocument.presentation",
+        "pdf" to "application/pdf", "zip" to "application/zip",
+        "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
+    private val submissionImageExtensions = mapOf(
+        "png" to "image/png", "jpg" to "image/jpeg", "jpeg" to "image/jpeg",
+        "webp" to "image/webp", "gif" to "image/gif",
+    )
+
+    fun submissionAttachmentContentType(fileName: String, reportedType: String?): String? {
+        val extension = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        submissionImageExtensions[extension]?.let { expected ->
+            return expected.takeIf { reportedType?.substringBefore(';')?.lowercase(Locale.ROOT) == expected }
+        }
+        return submissionFileTypes[extension]
+    }
+
+    fun checkSubmissionAttachment(fileName: String, reportedType: String?, sizeBytes: Long, maxSizeMb: Long): String? {
+        val contentType = submissionAttachmentContentType(fileName, reportedType)
+            ?: return "Недопустимый формат файла: $fileName"
+        if (sizeBytes <= 0) return "Файл пустой"
+        return check(contentType, sizeBytes, submissionImageTypes + submissionFileTypes.values, maxSizeMb)
+    }
 
     fun check(contentType: String?, sizeBytes: Long, allowed: Set<String>, maxSizeMb: Long): String? {
         if (contentType == null || contentType !in allowed) {

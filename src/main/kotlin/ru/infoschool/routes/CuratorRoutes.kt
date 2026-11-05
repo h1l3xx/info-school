@@ -13,6 +13,7 @@ import ru.infoschool.db.SubmissionStatus
 import ru.infoschool.models.ErrorResponse
 import ru.infoschool.models.FileLinkDto
 import ru.infoschool.models.ReviewRequest
+import ru.infoschool.models.ReviewControlRequest
 import ru.infoschool.models.UpdateAssignmentDeadlineRequest
 import ru.infoschool.security.requireRole
 import ru.infoschool.security.userPrincipal
@@ -40,6 +41,39 @@ fun Route.curatorRoutes(
                     return@get
                 }
                 call.respond(homeworkService.submissionsOfAssignment(id))
+            }
+
+            get("/assignments/{id}/control") {
+                val assignmentId = call.parameters["id"]?.toLongOrNull()
+                    ?: return@get call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id"))
+                if (homeworkService.assignmentOwner(assignmentId)?.second != call.userPrincipal().userId) {
+                    return@get call.respond(HttpStatusCode.Forbidden, ErrorResponse("Задание не назначено этому куратору"))
+                }
+                val session = homeworkService.latestControlSession(assignmentId, includeExpectedAnswer = true)
+                    ?: return@get call.respond(HttpStatusCode.NotFound, ErrorResponse("Контрольных задач пока нет"))
+                call.respond(session)
+            }
+
+            get("/controls/{id}") {
+                val sessionId = call.parameters["id"]?.toLongOrNull()
+                    ?: return@get call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id"))
+                val assignmentId = homeworkService.controlAssignmentId(sessionId)
+                    ?: return@get call.respond(HttpStatusCode.NotFound, ErrorResponse("Контрольная работа не найдена"))
+                if (homeworkService.assignmentOwner(assignmentId)?.second != call.userPrincipal().userId) {
+                    return@get call.respond(HttpStatusCode.Forbidden, ErrorResponse("Нет доступа к контрольной работе"))
+                }
+                call.respond(homeworkService.controlSession(sessionId, includeExpectedAnswer = true)!!)
+            }
+
+            post("/controls/{id}/review") {
+                val sessionId = call.parameters["id"]?.toLongOrNull()
+                    ?: return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id"))
+                val request = call.receive<ReviewControlRequest>()
+                if (homeworkService.reviewControl(sessionId, call.userPrincipal().userId, request)) {
+                    call.respond(HttpStatusCode.NoContent)
+                } else {
+                    call.respond(HttpStatusCode.Conflict, ErrorResponse("Проверьте статус, комментарий и доступ к работе"))
+                }
             }
 
             put("/assignments/{id}/deadline") {

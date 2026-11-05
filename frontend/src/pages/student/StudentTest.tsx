@@ -2,11 +2,12 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import PageIntro from "../../components/PageIntro";
 import { ApiError, api, apiUpload } from "../../api";
-import { Attachment, AttemptAvailability, AttemptState, DraftSaved, HomeworkDetails, Submission, SubmissionDetails } from "../../types";
+import { Attachment, AttemptAvailability, AttemptState, ControlSession, DraftSaved, HomeworkDetails, SolutionVideo, Submission, SubmissionDetails } from "../../types";
 import { Empty, ErrorAlert, StatusBadge, formatDate } from "../../components/ui";
 import QuestionAttachment from "../../components/QuestionAttachment";
 import AttachmentGallery from "../../components/AttachmentGallery";
-import { MAX_SOLUTION_IMAGES_PER_QUESTION, StoredDraft, attachmentsForQuestion, formatRemaining, localDraftKey, readLocalDraft, secondsUntil, shouldRestoreLocalDraft, validateSolutionImage } from "../../utils/studentAttempt";
+import StudentControlPanel from "../../components/StudentControlPanel";
+import { MAX_SOLUTION_IMAGES_PER_QUESTION, SOLUTION_FILE_ACCEPT, StoredDraft, attachmentsForQuestion, formatRemaining, localDraftKey, readLocalDraft, secondsUntil, shouldRestoreLocalDraft, validateSolutionAttachment } from "../../utils/studentAttempt";
 
 function displayAnswer(type: string, answer: string): string {
   if (type === "SINGLE_CHOICE") return `вариант №${Number(answer) + 1}`;
@@ -16,11 +17,39 @@ function displayAnswer(type: string, answer: string): string {
   return answer;
 }
 
+function SolutionVideoPanel({ video, homework }: { video: SolutionVideo; homework: HomeworkDetails }) {
+  const player = useRef<HTMLVideoElement>(null);
+  function seek(seconds: number) {
+    if (!player.current) return;
+    player.current.currentTime = seconds;
+    void player.current.play();
+  }
+  return (
+    <div className="card">
+      <h2 style={{ marginTop: 0 }}>Видеоразбор ДЗ</h2>
+      <p className="muted">Используйте разбор, чтобы понять ошибку. Первоначальная оценка не меняется после просмотра.</p>
+      <video ref={player} controls src={video.url} style={{ width: "100%", maxWidth: 800 }} />
+      <div className="toolbar" style={{ marginTop: 12 }}>
+        {homework.questions.map((question, index) => {
+          const seconds = video.startSecondsByQuestion[question.id];
+          return seconds == null ? null : (
+            <button key={question.id} type="button" className="secondary small" onClick={() => seek(seconds)}>
+              Вопрос {index + 1} · {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 /** Прохождение теста, серверный черновик, таймер и история попыток. */
 export default function StudentTest() {
   const { id = "" } = useParams();
   const [homework, setHomework] = useState<HomeworkDetails | null>(null);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
+  const [solutionVideo, setSolutionVideo] = useState<SolutionVideo | null>(null);
+  const [control, setControl] = useState<ControlSession | null>(null);
   const [attempt, setAttempt] = useState<AttemptState | null>(null);
   const [availability, setAvailability] = useState<AttemptAvailability | null>(null);
   const [answers, setAnswers] = useState<Record<number, string>>({});
@@ -63,13 +92,33 @@ export default function StudentTest() {
       ]);
       setHomework(hw);
       setSubmissions(subs);
+      if (subs.length > 0) {
+        const video = await api<SolutionVideo>(`/api/student/assignments/${id}/solution-video`).catch((cause) => {
+          if (cause instanceof ApiError && cause.status === 404) return null;
+          throw cause;
+        });
+        setSolutionVideo(video);
+        const controlSession = await api<ControlSession>(`/api/student/assignments/${id}/control`).catch((cause) => {
+          if (cause instanceof ApiError && cause.status === 404) return null;
+          throw cause;
+        });
+        setControl(controlSession);
+      } else {
+        setSolutionVideo(null);
+        setControl(null);
+      }
       setAvailability(nextAvailability);
       const pending = subs.some((submission) => submission.status === "SUBMITTED" || submission.status === "IN_REVIEW");
       let activeDraft = existingDraft;
       if (!activeDraft && subs.length === 0 && hw.durationMinutes == null && !pending && nextAvailability.canStart) {
         activeDraft = await api<AttemptState>(`/api/student/assignments/${id}/attempt/start`, { method: "POST" });
       }
-      if (activeDraft) applyAttempt(activeDraft, hw);
+      if (activeDraft) {
+        const currentHomework = activeDraft.homeworkRevision === hw.revision
+          ? hw : await api<HomeworkDetails>(`/api/student/assignments/${id}/homework`);
+        if (currentHomework !== hw) setHomework(currentHomework);
+        applyAttempt(activeDraft, currentHomework);
+      }
       else {
         setAttempt(null);
         setRemainingSeconds(null);
@@ -152,7 +201,10 @@ export default function StudentTest() {
     setError(null);
     try {
       const state = await api<AttemptState>(`/api/student/assignments/${id}/attempt/start`, { method: "POST" });
-      applyAttempt(state, homework);
+      const currentHomework = state.homeworkRevision === homework.revision
+        ? homework : await api<HomeworkDetails>(`/api/student/assignments/${id}/homework`);
+      if (currentHomework !== homework) setHomework(currentHomework);
+      applyAttempt(state, currentHomework);
       setResult(null);
       setViewing(null);
       setAvailability({ canStart: true, isCorrection: state.isCorrection, reasonCode: null, reason: null });
@@ -222,14 +274,14 @@ export default function StudentTest() {
     if (!files || !attempt) return;
     const available = MAX_SOLUTION_IMAGES_PER_QUESTION - attachmentsForQuestion(attempt.attachments, questionId).length;
     if (files.length > available || available <= 0) {
-      setError(`К одному вопросу можно прикрепить не более ${MAX_SOLUTION_IMAGES_PER_QUESTION} изображений`);
+      setError(`К одному вопросу можно прикрепить не более ${MAX_SOLUTION_IMAGES_PER_QUESTION} файлов`);
       return;
     }
     setUploading(true);
     setError(null);
     try {
       for (const file of Array.from(files)) {
-        const validationError = validateSolutionImage(file);
+        const validationError = validateSolutionAttachment(file);
         if (validationError) throw new Error(validationError);
         const form = new FormData();
         form.append("file", file);
@@ -240,7 +292,7 @@ export default function StudentTest() {
         } : current);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Ошибка загрузки изображения");
+      setError(e instanceof Error ? e.message : "Ошибка загрузки файла");
     } finally {
       setUploading(false);
     }
@@ -287,12 +339,16 @@ export default function StudentTest() {
         <span>Вопросов: <strong>{homework.questions.length}</strong></span>
       </div>
       <ErrorAlert message={error} />
+      {control && <StudentControlPanel session={control} onRefresh={load} />}
+      {solutionVideo && (availability?.isCorrection || attempt?.isCorrection) && (
+        <SolutionVideoPanel video={solutionVideo} homework={homework} />
+      )}
 
       {shown ? (
         <>
           <div className="card">
             <div className="toolbar" style={{ marginBottom: 8 }}>
-              <strong>Результат автопроверки: {shown.submission.autoScore} / {shown.submission.autoMaxScore} баллов</strong>
+              <strong>{shown.submission.isCorrection ? "РНО: ответы исправлены, исходная оценка сохранена" : `Результат автопроверки: ${shown.submission.autoScore} / ${shown.submission.autoMaxScore} баллов`}</strong>
               <StatusBadge status={shown.submission.status} />
             </div>
             {shown.submission.grade != null && <div>Итоговая оценка: <strong>{shown.submission.grade}</strong></div>}
@@ -424,15 +480,15 @@ export default function StudentTest() {
                       <textarea rows={4} placeholder="Развёрнутый ответ" value={answers[question.id] ?? ""} onChange={(event) => setAnswers((current) => ({ ...current, [question.id]: event.target.value }))} />
                     )}
                     <div className="field" style={{ marginTop: 12 }}>
-                      <label>Изображения к вопросу (до {MAX_SOLUTION_IMAGES_PER_QUESTION})</label>
+                      <label>Файлы к вопросу (до {MAX_SOLUTION_IMAGES_PER_QUESTION})</label>
                       <input
                         type="file"
                         multiple
-                        accept="image/png,image/jpeg,image/webp,image/gif"
+                        accept={SOLUTION_FILE_ACCEPT}
                         disabled={uploading || attachmentsForQuestion(attempt.attachments, question.id).length >= MAX_SOLUTION_IMAGES_PER_QUESTION}
                         onChange={(event) => { void uploadAttachments(question.id, event.target.files); event.currentTarget.value = ""; }}
                       />
-                      <div className="muted">PNG, JPEG, WebP или GIF до 10 МБ каждый. Файлы сохраняются сразу.</div>
+                      <div className="muted">Изображения, Python, TXT, Excel, LibreOffice, PDF и ZIP до 10 МБ каждый. Файлы сохраняются сразу.</div>
                       <AttachmentGallery attachments={attachmentsForQuestion(attempt.attachments, question.id)} onRemove={removeAttachment} />
                     </div>
                   </div>

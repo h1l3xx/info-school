@@ -5,6 +5,7 @@ import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.sql.JoinType
 import org.jetbrains.exposed.sql.ResultRow
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.inList
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.insert
@@ -13,6 +14,8 @@ import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.update
 import ru.infoschool.db.CourseEnrollments
 import ru.infoschool.db.Courses
+import ru.infoschool.db.HomeworkAssignments
+import ru.infoschool.db.Homeworks
 import ru.infoschool.db.Lectures
 import ru.infoschool.db.Users
 import ru.infoschool.db.Role
@@ -112,6 +115,24 @@ class CourseService(private val redis: RedisService) {
             }
         }
         true
+    }
+
+    /** Убираем доступ к курсу и открытым назначениям, сохраняя оценки и историю работ. */
+    suspend fun unenroll(courseId: Long, studentId: Long): Boolean = dbQuery {
+        val removed = CourseEnrollments.deleteWhere {
+            (CourseEnrollments.courseId eq courseId) and (CourseEnrollments.studentId eq studentId)
+        }
+        if (removed > 0) {
+            val homeworkIds = Homeworks.selectAll().where { Homeworks.courseId eq courseId }
+                .map { it[Homeworks.id].value }
+            if (homeworkIds.isNotEmpty()) {
+                HomeworkAssignments.update({
+                    (HomeworkAssignments.studentId eq studentId) and
+                        (HomeworkAssignments.homeworkId inList homeworkIds)
+                }) { it[active] = false }
+            }
+        }
+        removed > 0
     }
 
     suspend fun isEnrolled(courseId: Long, studentId: Long): Boolean = dbQuery {

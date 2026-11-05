@@ -4,6 +4,7 @@ export function StatusBadge({ status }: { status: string }) {
   const color =
     status === "GRADED" ? "green" :
     status === "RETURNED" ? "red" :
+    status === "CORRECTED" ? "yellow" :
     status === "SUBMITTED" ? "yellow" :
     status === "IN_REVIEW" ? "" : "gray";
   return <span className={`badge ${color}`}>{STATUS_LABELS[status] ?? status}</span>;

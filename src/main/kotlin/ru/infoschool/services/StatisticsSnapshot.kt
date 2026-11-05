@@ -59,7 +59,7 @@ internal class StatisticsSnapshot(
     val averagePercentage = first.values.mapNotNull { it.percentage }.meanOrNull()
     val evaluatedAnswers = first.values.flatMap { it.evaluatedAnswers }
     val assessedCount = first.values.count { it.percentage != null }
-    val gradedCount = latest.values.count { it.status == SubmissionStatus.GRADED }
+    val gradedCount = first.values.count { it.status == SubmissionStatus.GRADED }
     val pendingCount = latest.values.count {
         it.status == SubmissionStatus.SUBMITTED || it.status == SubmissionStatus.IN_REVIEW
     }
@@ -94,7 +94,7 @@ internal class StatisticsSnapshot(
         TopicStatsDto(
             topic = topic,
             totalAssignments = rows.size,
-            completedAssignments = rows.count { latest[it.id]?.status == SubmissionStatus.GRADED },
+            completedAssignments = rows.count { first[it.id]?.status == SubmissionStatus.GRADED },
             averageScore = initial.mapNotNull { it.percentage }.meanOrNull(),
             correctRate = pointsRate(answers),
             evaluatedAnswers = answers.size,

@@ -66,8 +66,10 @@ object DatabaseFactory {
         transaction {
             SchemaUtils.createMissingTablesAndColumns(
                 Users, ParentStudents, CuratorStudents, Courses, CourseEnrollments,
-                Lectures, Topics, Homeworks, HomeworkQuestions, HomeworkAssignments,
+                Lectures, Topics, Homeworks, HomeworkQuestions, HomeworkSolutionVideos, HomeworkAssignments,
                 Submissions, SubmissionAnswers, SubmissionDrafts, SubmissionAttachments,
+                ControlSessions, ControlAnswers, ControlAttachments,
+                BankTasks, BankAttempts,
             )
             // Для старых установок заполняем добавленный бизнес-номер ДЗ внутри курса.
             Homeworks.selectAll()

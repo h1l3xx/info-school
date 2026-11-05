@@ -48,14 +48,15 @@ class StatisticsServiceTest {
         TransactionManager.defaultDatabase = database
         transaction(database) {
             SchemaUtils.drop(
-                SubmissionAttachments, SubmissionDrafts, SubmissionAnswers, Submissions,
-                HomeworkAssignments, HomeworkQuestions, Homeworks, Topics, Lectures,
+                ControlAttachments, ControlAnswers, ControlSessions, SubmissionAttachments, SubmissionDrafts,
+                SubmissionAnswers, Submissions, HomeworkAssignments, HomeworkSolutionVideos,
+                HomeworkQuestions, Homeworks, Topics, Lectures,
                 CourseEnrollments, Courses, CuratorStudents, ParentStudents, Users,
             )
             SchemaUtils.create(
                 Users, ParentStudents, CuratorStudents, Courses, CourseEnrollments, Lectures,
-                Topics, Homeworks, HomeworkQuestions, HomeworkAssignments, Submissions,
-                SubmissionAnswers, SubmissionDrafts, SubmissionAttachments,
+                Topics, Homeworks, HomeworkQuestions, HomeworkSolutionVideos, HomeworkAssignments, Submissions,
+                SubmissionAnswers, SubmissionDrafts, SubmissionAttachments, ControlSessions, ControlAnswers, ControlAttachments,
             )
             admin = addUser(Role.ADMIN)
             curator = addUser(Role.CURATOR)
@@ -162,16 +163,16 @@ class StatisticsServiceTest {
     }
 
     @Test
-    fun first_result_stays_fixed_but_latest_correction_controls_status() = runBlocking {
+    fun first_result_stays_fixed_and_learning_correction_does_not_create_a_grade() = runBlocking {
         val topic = addTopic("Initial")
         val assignment = addAssignment(addHomework(listOf(QuestionType.TEXT_AUTO to 2), topic))
         addSubmission(assignment, SubmissionStatus.RETURNED, 0)
-        addSubmission(assignment, SubmissionStatus.GRADED, 2, setOf(0), correction = true)
+        addSubmission(assignment, SubmissionStatus.CORRECTED, 2, setOf(0), correction = true)
         val stats = detailed.getStudentStatistics(student)
         assertEquals(0.0, stats.averageTrialScore)
-        assertEquals(1, stats.gradedAssignments)
+        assertEquals(0, stats.gradedAssignments)
         assertEquals(0, stats.returnedAssignments)
-        assertEquals(1L, summary.studentStats(student)!!.gradedHomeworks)
+        assertEquals(0L, summary.studentStats(student)!!.gradedHomeworks)
         assertEquals(0.0, summary.studentStats(student)!!.averageGrade)
         assertEquals(0.0, summary.systemStats().averageGrade)
         assertEquals(0.0, detailed.getStudentStatistics(student, topic).averageTrialScore)

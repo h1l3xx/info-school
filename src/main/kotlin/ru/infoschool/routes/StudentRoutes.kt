@@ -17,6 +17,7 @@ import ru.infoschool.models.ErrorResponse
 import ru.infoschool.models.FileLinkDto
 import ru.infoschool.models.SaveDraftRequest
 import ru.infoschool.models.SubmitAnswersRequest
+import ru.infoschool.models.SubmitControlRequest
 import ru.infoschool.security.requireRole
 import ru.infoschool.security.userPrincipal
 import ru.infoschool.services.CourseService
@@ -76,7 +77,7 @@ fun Route.studentRoutes(
             get("/assignments/{id}/homework") {
                 val assignmentId = call.parameters["id"]?.toLongOrNull()
                     ?: return@get call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id"))
-                val owner = homeworkService.assignmentOwner(assignmentId)
+                val owner = homeworkService.assignmentOwner(assignmentId, activeOnly = true)
                 if (owner == null || owner.first != call.userPrincipal().userId) {
                     call.respond(HttpStatusCode.Forbidden, ErrorResponse("Задание не назначено этому ученику"))
                     return@get
@@ -86,10 +87,100 @@ fun Route.studentRoutes(
                 call.respond(details)
             }
 
+            get("/assignments/{id}/solution-video") {
+                val assignmentId = call.parameters["id"]?.toLongOrNull()
+                    ?: return@get call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id"))
+                val owner = homeworkService.assignmentOwner(assignmentId, activeOnly = true)
+                if (owner == null || owner.first != call.userPrincipal().userId) {
+                    return@get call.respond(HttpStatusCode.Forbidden, ErrorResponse("Задание не назначено этому ученику"))
+                }
+                val video = homeworkService.solutionVideoForAssignment(assignmentId)
+                    ?: return@get call.respond(HttpStatusCode.NotFound, ErrorResponse("Разбор пока недоступен"))
+                call.respond(video)
+            }
+
+            get("/assignments/{id}/control") {
+                val assignmentId = call.parameters["id"]?.toLongOrNull()
+                    ?: return@get call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id"))
+                val owner = homeworkService.assignmentOwner(assignmentId, activeOnly = true)
+                if (owner == null || owner.first != call.userPrincipal().userId) {
+                    return@get call.respond(HttpStatusCode.Forbidden, ErrorResponse("Задание не назначено этому ученику"))
+                }
+                val session = homeworkService.latestControlSession(assignmentId)
+                    ?: return@get call.respond(HttpStatusCode.NotFound, ErrorResponse("Контрольные задачи пока не выданы"))
+                call.respond(session)
+            }
+
+            post("/controls/{id}/submit") {
+                val sessionId = call.parameters["id"]?.toLongOrNull()
+                    ?: return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id"))
+                val assignmentId = homeworkService.controlAssignmentId(sessionId)
+                    ?: return@post call.respond(HttpStatusCode.NotFound, ErrorResponse("Контрольная работа не найдена"))
+                if (homeworkService.assignmentOwner(assignmentId, activeOnly = true)?.first != call.userPrincipal().userId) {
+                    return@post call.respond(HttpStatusCode.Forbidden, ErrorResponse("Нет доступа к контрольной работе"))
+                }
+                val request = call.receive<SubmitControlRequest>()
+                if (homeworkService.submitControl(sessionId, request)) {
+                    call.respond(HttpStatusCode.NoContent)
+                } else {
+                    call.respond(HttpStatusCode.Conflict, ErrorResponse("Заполните все контрольные задачи или обновите страницу"))
+                }
+            }
+
+            post("/controls/{id}/questions/{questionId}/attachments") {
+                val sessionId = call.parameters["id"]?.toLongOrNull()
+                    ?: return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id"))
+                val questionId = call.parameters["questionId"]?.toLongOrNull()
+                    ?: return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id задачи"))
+                val assignmentId = homeworkService.controlAssignmentId(sessionId)
+                    ?: return@post call.respond(HttpStatusCode.NotFound, ErrorResponse("Контрольная работа не найдена"))
+                if (homeworkService.assignmentOwner(assignmentId, activeOnly = true)?.first != call.userPrincipal().userId) {
+                    return@post call.respond(HttpStatusCode.Forbidden, ErrorResponse("Нет доступа к контрольной работе"))
+                }
+                val maxBytes = minOf(config.upload.maxSubmissionSizeMb, 10L) * 1024 * 1024
+                val multipart = call.readMultipart(maxBytes, maxBytes + 1024 * 1024)
+                try {
+                    val file = multipart.file
+                        ?: return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Файл не передан"))
+                    val contentType = FileValidation.submissionAttachmentContentType(file.fileName, file.contentType)
+                    FileValidation.checkSubmissionAttachment(file.fileName, file.contentType, file.size, 10L)
+                        ?.let { return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse(it)) }
+                    if (contentType in FileValidation.submissionImageTypes) {
+                        FileValidation.checkImageSignature(contentType, file.stream())
+                            ?.let { return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse(it)) }
+                    }
+                    val key = storage.upload(storage.submissionsBucket, file.fileName, contentType!!, file.stream(), file.size)
+                    try {
+                        call.respond(HttpStatusCode.Created, homeworkService.addControlAttachment(sessionId, questionId, key, file.fileName, contentType, file.size))
+                    } catch (error: HomeworkActionException) {
+                        storage.delete(storage.submissionsBucket, key)
+                        call.respondHomeworkError(error)
+                    }
+                } finally {
+                    multipart.close()
+                }
+            }
+
+            delete("/controls/{id}/attachments/{attachmentId}") {
+                val sessionId = call.parameters["id"]?.toLongOrNull()
+                    ?: return@delete call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id"))
+                val attachmentId = call.parameters["attachmentId"]?.toLongOrNull()
+                    ?: return@delete call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id файла"))
+                val assignmentId = homeworkService.controlAssignmentId(sessionId)
+                    ?: return@delete call.respond(HttpStatusCode.NotFound, ErrorResponse("Контрольная работа не найдена"))
+                if (homeworkService.assignmentOwner(assignmentId, activeOnly = true)?.first != call.userPrincipal().userId) {
+                    return@delete call.respond(HttpStatusCode.Forbidden, ErrorResponse("Нет доступа к контрольной работе"))
+                }
+                val key = homeworkService.removeControlAttachment(sessionId, attachmentId)
+                    ?: return@delete call.respond(HttpStatusCode.NotFound, ErrorResponse("Файл не найден"))
+                storage.delete(storage.submissionsBucket, key)
+                call.respond(HttpStatusCode.NoContent)
+            }
+
             get("/assignments/{id}/attempt/availability") {
                 val assignmentId = call.parameters["id"]?.toLongOrNull()
                     ?: return@get call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id"))
-                val owner = homeworkService.assignmentOwner(assignmentId)
+                val owner = homeworkService.assignmentOwner(assignmentId, activeOnly = true)
                 if (owner == null || owner.first != call.userPrincipal().userId) {
                     return@get call.respond(HttpStatusCode.Forbidden, ErrorResponse("Задание не назначено этому ученику"))
                 }
@@ -99,7 +190,7 @@ fun Route.studentRoutes(
             post("/assignments/{id}/attempt/start") {
                 val assignmentId = call.parameters["id"]?.toLongOrNull()
                     ?: return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id"))
-                val owner = homeworkService.assignmentOwner(assignmentId)
+                val owner = homeworkService.assignmentOwner(assignmentId, activeOnly = true)
                 if (owner == null || owner.first != call.userPrincipal().userId) {
                     return@post call.respond(HttpStatusCode.Forbidden, ErrorResponse("Задание не назначено этому ученику"))
                 }
@@ -113,7 +204,7 @@ fun Route.studentRoutes(
             get("/assignments/{id}/draft") {
                 val assignmentId = call.parameters["id"]?.toLongOrNull()
                     ?: return@get call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id"))
-                val owner = homeworkService.assignmentOwner(assignmentId)
+                val owner = homeworkService.assignmentOwner(assignmentId, activeOnly = true)
                 if (owner == null || owner.first != call.userPrincipal().userId) {
                     return@get call.respond(HttpStatusCode.Forbidden, ErrorResponse("Задание не назначено этому ученику"))
                 }
@@ -124,7 +215,7 @@ fun Route.studentRoutes(
             put("/assignments/{id}/draft") {
                 val assignmentId = call.parameters["id"]?.toLongOrNull()
                     ?: return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id"))
-                val owner = homeworkService.assignmentOwner(assignmentId)
+                val owner = homeworkService.assignmentOwner(assignmentId, activeOnly = true)
                 if (owner == null || owner.first != call.userPrincipal().userId) {
                     return@put call.respond(HttpStatusCode.Forbidden, ErrorResponse("Задание не назначено этому ученику"))
                 }
@@ -140,7 +231,7 @@ fun Route.studentRoutes(
                     ?: return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id"))
                 val questionId = call.parameters["questionId"]?.toLongOrNull()
                     ?: return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id вопроса"))
-                val owner = homeworkService.assignmentOwner(assignmentId)
+                val owner = homeworkService.assignmentOwner(assignmentId, activeOnly = true)
                 if (owner == null || owner.first != call.userPrincipal().userId) {
                     return@post call.respond(HttpStatusCode.Forbidden, ErrorResponse("Задание не назначено этому ученику"))
                 }
@@ -159,18 +250,17 @@ fun Route.studentRoutes(
                 try {
                     val file = multipart.file
                         ?: return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Файл не передан"))
-                    FileValidation.check(
-                        file.contentType,
-                        file.size,
-                        FileValidation.submissionImageTypes,
-                        maxImageSizeMb,
-                    )?.let { return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse(it)) }
-                    FileValidation.checkImageSignature(file.contentType, file.stream())
+                    val contentType = FileValidation.submissionAttachmentContentType(file.fileName, file.contentType)
+                    FileValidation.checkSubmissionAttachment(file.fileName, file.contentType, file.size, maxImageSizeMb)
                         ?.let { return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse(it)) }
+                    if (contentType in FileValidation.submissionImageTypes) {
+                        FileValidation.checkImageSignature(contentType, file.stream())
+                            ?.let { return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse(it)) }
+                    }
                     val key = storage.upload(
                         storage.submissionsBucket,
                         file.fileName,
-                        file.contentType!!,
+                        contentType!!,
                         file.stream(),
                         file.size,
                     )
@@ -182,7 +272,7 @@ fun Route.studentRoutes(
                                 questionId,
                                 key,
                                 file.fileName,
-                                file.contentType,
+                                contentType,
                                 file.size,
                             ),
                         )
@@ -200,7 +290,7 @@ fun Route.studentRoutes(
                     ?: return@delete call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id"))
                 val attachmentId = call.parameters["attachmentId"]?.toLongOrNull()
                     ?: return@delete call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id файла"))
-                val owner = homeworkService.assignmentOwner(assignmentId)
+                val owner = homeworkService.assignmentOwner(assignmentId, activeOnly = true)
                 if (owner == null || owner.first != call.userPrincipal().userId) {
                     return@delete call.respond(HttpStatusCode.Forbidden, ErrorResponse("Задание не назначено этому ученику"))
                 }
@@ -220,7 +310,7 @@ fun Route.studentRoutes(
             post("/assignments/{id}/submissions") {
                 val assignmentId = call.parameters["id"]?.toLongOrNull()
                     ?: return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id"))
-                val owner = homeworkService.assignmentOwner(assignmentId)
+                val owner = homeworkService.assignmentOwner(assignmentId, activeOnly = true)
                 if (owner == null || owner.first != call.userPrincipal().userId) {
                     call.respond(HttpStatusCode.Forbidden, ErrorResponse("Задание не назначено этому ученику"))
                     return@post
@@ -237,7 +327,7 @@ fun Route.studentRoutes(
             get("/assignments/{id}/submissions") {
                 val id = call.parameters["id"]?.toLongOrNull()
                     ?: return@get call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id"))
-                val owner = homeworkService.assignmentOwner(id)
+                val owner = homeworkService.assignmentOwner(id, activeOnly = true)
                 if (owner == null || owner.first != call.userPrincipal().userId) {
                     call.respond(HttpStatusCode.Forbidden, ErrorResponse("Задание не назначено этому ученику"))
                     return@get
@@ -251,7 +341,7 @@ fun Route.studentRoutes(
                     ?: return@get call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id"))
                 val assignmentId = homeworkService.submissionAssignmentId(id)
                     ?: return@get call.respond(HttpStatusCode.NotFound, ErrorResponse("Решение не найдено"))
-                val owner = homeworkService.assignmentOwner(assignmentId)
+                val owner = homeworkService.assignmentOwner(assignmentId, activeOnly = true)
                 if (owner == null || owner.first != call.userPrincipal().userId) {
                     call.respond(HttpStatusCode.Forbidden, ErrorResponse("Нет доступа к этому решению"))
                     return@get

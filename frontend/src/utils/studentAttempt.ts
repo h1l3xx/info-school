@@ -46,6 +46,8 @@ export function secondsUntil(deadlineMillis: number, nowMillis: number): number 
 const SOLUTION_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 export const MAX_SOLUTION_IMAGE_BYTES = 10 * 1024 * 1024;
 export const MAX_SOLUTION_IMAGES_PER_QUESTION = 5;
+export const SOLUTION_FILE_ACCEPT = "image/png,image/jpeg,image/webp,image/gif,.py,.txt,.csv,.tsv,.xls,.xlsx,.ods,.odt,.odp,.pdf,.zip,.docx";
+const SOLUTION_FILE_EXTENSIONS = new Set(["py", "txt", "csv", "tsv", "xls", "xlsx", "ods", "odt", "odp", "pdf", "zip", "docx"]);
 
 export function attachmentsForQuestion(attachments: Attachment[], questionId: number): Attachment[] {
   return attachments.filter((attachment) => attachment.questionId === questionId);
@@ -53,6 +55,15 @@ export function attachmentsForQuestion(attachments: Attachment[], questionId: nu
 
 export function validateSolutionImage(file: Pick<File, "name" | "type" | "size">): string | null {
   if (!SOLUTION_IMAGE_TYPES.has(file.type)) return `Формат файла «${file.name}» не поддерживается`;
+  if (file.size <= 0) return `Файл «${file.name}» пустой`;
+  if (file.size > MAX_SOLUTION_IMAGE_BYTES) return `Файл «${file.name}» превышает 10 МБ`;
+  return null;
+}
+
+export function validateSolutionAttachment(file: Pick<File, "name" | "type" | "size">): string | null {
+  const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
+  if (SOLUTION_IMAGE_TYPES.has(file.type)) return validateSolutionImage(file);
+  if (!SOLUTION_FILE_EXTENSIONS.has(extension)) return `Формат файла «${file.name}» не поддерживается`;
   if (file.size <= 0) return `Файл «${file.name}» пустой`;
   if (file.size > MAX_SOLUTION_IMAGE_BYTES) return `Файл «${file.name}» превышает 10 МБ`;
   return null;

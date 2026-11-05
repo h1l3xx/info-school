@@ -15,6 +15,7 @@ export default function AdminCourseDetail() {
   const [lectures, setLectures] = useState<Lecture[]>([]);
   const [homeworks, setHomeworks] = useState<Homework[]>([]);
   const [students, setStudents] = useState<User[]>([]);
+  const [enrolledStudents, setEnrolledStudents] = useState<User[]>([]);
   const [curators, setCurators] = useState<User[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -38,18 +39,20 @@ export default function AdminCourseDetail() {
 
   async function load() {
     try {
-      const [c, l, h, s, cu] = await Promise.all([
+      const [c, l, h, s, cu, enrolled] = await Promise.all([
         api<Course>(`/api/courses/${id}`),
         api<Lecture[]>(`/api/admin/courses/${id}/lectures`),
         api<Homework[]>(`/api/courses/${id}/homeworks`),
         api<User[]>("/api/admin/users?role=STUDENT"),
         api<User[]>("/api/admin/users?role=CURATOR"),
+        api<User[]>(`/api/admin/courses/${id}/students`),
       ]);
       setCourse(c);
       setLectures(l);
       setHomeworks(h);
       setStudents(s);
       setCurators(cu);
+      setEnrolledStudents(enrolled);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Ошибка загрузки");
     }
@@ -138,8 +141,22 @@ export default function AdminCourseDetail() {
       });
       setSuccess("Ученик записан на курс");
       setEnrollStudent("");
+      await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Ошибка");
+    }
+  }
+
+  async function unenroll(student: User) {
+    if (!window.confirm(`Удалить ${student.fullName} с курса? Доступ к курсу и текущим ДЗ закроется; оценки и история сохранятся.`)) return;
+    setError(null);
+    setSuccess(null);
+    try {
+      await api(`/api/admin/courses/${id}/enrollments/${student.id}`, { method: "DELETE" });
+      setSuccess("Ученик удалён с курса, история работ сохранена");
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Не удалось удалить ученика с курса");
     }
   }
 
@@ -362,6 +379,21 @@ export default function AdminCourseDetail() {
             <button type="submit">Записать на курс</button>
           </div>
         </form>
+        <h3>Ученики на курсе</h3>
+        {enrolledStudents.length === 0 ? <Empty text="Пока никто не записан" /> : (
+          <div className="table-wrapper">
+            <table>
+              <thead><tr><th>Ученик</th><th>Email</th><th></th></tr></thead>
+              <tbody>{enrolledStudents.map((student) => (
+                <tr key={student.id}>
+                  <td>{student.fullName}</td>
+                  <td>{student.email}</td>
+                  <td style={{ textAlign: "right" }}><button type="button" className="danger small" onClick={() => { void unenroll(student); }}>Удалить с курса</button></td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       <div className="toolbar">

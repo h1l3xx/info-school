@@ -7,6 +7,7 @@ import AdminUsers from "./pages/admin/AdminUsers";
 import AdminCourses from "./pages/admin/AdminCourses";
 import AdminCourseDetail from "./pages/admin/AdminCourseDetail";
 import AdminHomeworkNew from "./pages/admin/AdminHomeworkNew";
+import AdminTaskBank from "./pages/admin/AdminTaskBank";
 import AdminStats from "./pages/admin/AdminStats";
 import AdminTopics from "./pages/admin/AdminTopics";
 import AdminStudentDetail from "./pages/admin/AdminStudentDetail";
@@ -16,9 +17,12 @@ import StudentCourses from "./pages/student/StudentCourses";
 import StudentCourseDetail from "./pages/student/StudentCourseDetail";
 import StudentAssignments from "./pages/student/StudentAssignments";
 import StudentTest from "./pages/student/StudentTest";
+import StudentTaskBank from "./pages/student/StudentTaskBank";
+import StudentBankTask from "./pages/student/StudentBankTask";
 import StudentStats from "./pages/student/StudentStats";
 import CuratorAssignments from "./pages/curator/CuratorAssignments";
 import CuratorSubmission from "./pages/curator/CuratorSubmission";
+import CuratorControl from "./pages/curator/CuratorControl";
 import ParentHome from "./pages/parent/ParentHome";
 import ChangePassword from "./pages/ChangePassword";
 import BrandMark from "./components/BrandMark";
@@ -140,6 +144,7 @@ function Nav() {
             <NavLink to="/admin/courses" onClick={closeMenu}>{icon.book} Курсы</NavLink>
             <NavLink to="/admin/users" onClick={closeMenu}>{icon.users} Пользователи</NavLink>
             <NavLink to="/admin/topics" onClick={closeMenu}>{icon.tag} Темы ДЗ</NavLink>
+            <NavLink to="/admin/task-bank" onClick={closeMenu}>{icon.clipboard} Банк заданий</NavLink>
             <NavLink to="/admin/stats" onClick={closeMenu}>{icon.chart} Статистика</NavLink>
             <a href="/grafana/d/egepolis-infra/" target="_blank" rel="noopener noreferrer" onClick={closeMenu}>
               {icon.chart} Мониторинг
@@ -153,6 +158,7 @@ function Nav() {
           <>
             <NavLink to="/student/courses" onClick={closeMenu}>{icon.book} Мои курсы</NavLink>
             <NavLink to="/student/assignments" onClick={closeMenu}>{icon.clipboard} Домашние задания</NavLink>
+            <NavLink to="/student/task-bank" onClick={closeMenu}>{icon.tag} Банк заданий</NavLink>
             <NavLink to="/student/stats" onClick={closeMenu}>{icon.chart} Успеваемость</NavLink>
           </>
         )}
@@ -209,6 +215,7 @@ export default function App() {
               <Route path="/admin/courses/:id/homeworks/new" element={<AdminHomeworkNew />} />
               <Route path="/admin/courses/:id/homeworks/:homeworkId/edit" element={<AdminHomeworkNew />} />
               <Route path="/admin/topics" element={<AdminTopics />} />
+              <Route path="/admin/task-bank" element={<AdminTaskBank />} />
               <Route path="/admin/stats" element={<AdminStats />} />
             </>
           )}
@@ -216,6 +223,7 @@ export default function App() {
             <>
               <Route path="/curator/assignments" element={<CuratorAssignments />} />
               <Route path="/curator/submissions/:id" element={<CuratorSubmission />} />
+              <Route path="/curator/controls/:id" element={<CuratorControl />} />
             </>
           )}
           {user.role === "STUDENT" && (
@@ -224,6 +232,8 @@ export default function App() {
               <Route path="/student/courses/:id" element={<StudentCourseDetail />} />
               <Route path="/student/assignments" element={<StudentAssignments />} />
               <Route path="/student/assignments/:id/test" element={<StudentTest />} />
+              <Route path="/student/task-bank" element={<StudentTaskBank />} />
+              <Route path="/student/task-bank/:id" element={<StudentBankTask />} />
               <Route path="/student/stats" element={<StudentStats />} />
             </>
           )}

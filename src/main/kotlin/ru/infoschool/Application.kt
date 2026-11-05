@@ -43,10 +43,12 @@ import ru.infoschool.routes.isMultipartLimitExceeded
 import ru.infoschool.routes.parentRoutes
 import ru.infoschool.routes.statisticsRoutes
 import ru.infoschool.routes.studentRoutes
+import ru.infoschool.routes.taskBankRoutes
 import ru.infoschool.routes.topicRoutes
 import ru.infoschool.security.JwtService
 import ru.infoschool.services.CourseService
 import ru.infoschool.services.HomeworkService
+import ru.infoschool.services.TaskBankService
 import ru.infoschool.services.StatisticsService
 import ru.infoschool.services.StatsService
 import ru.infoschool.services.TopicService
@@ -75,6 +77,7 @@ fun Application.module() {
     val topicService = TopicService()
     val statisticsService = StatisticsService(topicService)
     val homeworkService = HomeworkService(storage)
+    val taskBankService = TaskBankService(storage)
     val statsService = StatsService()
 
     // Таймер пробника авторитетен на сервере и срабатывает даже при закрытой вкладке.
@@ -179,6 +182,7 @@ fun Application.module() {
                 adminRoutes(config, userService, courseService, homeworkService, statsService, storage)
                 curatorRoutes(homeworkService, storage)
                 studentRoutes(config, courseService, homeworkService, statsService, storage)
+                taskBankRoutes(config, taskBankService, storage)
                 parentRoutes(userService, homeworkService, statsService)
             }
         }

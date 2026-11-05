@@ -1438,6 +1438,15 @@ a:hover { text-decoration: underline; }
   background: var(--surface);
 }
 
+.attachment-file-icon {
+  display: grid;
+  place-items: center;
+  height: 130px;
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 32px;
+}
+
 .attachment-meta {
   display: flex;
   flex-direction: column;

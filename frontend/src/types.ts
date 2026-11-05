@@ -43,6 +43,19 @@ export interface Question {
 
 export interface QuestionFull extends Question {
   correctAnswer: string;
+  solutionStartSeconds?: number | null;
+  analogText?: string;
+  analogSource?: "MANUAL" | "BANK_TASK";
+  analogBankTaskId?: number | null;
+  analogExpectedAnswer?: string;
+  analogFileUrl?: string | null;
+  analogFileContentType?: string | null;
+}
+
+export interface SolutionVideo {
+  url: string;
+  contentType: string;
+  startSecondsByQuestion: Record<number, number>;
 }
 
 export interface Homework {
@@ -88,7 +101,60 @@ export interface Assignment {
   baseDueDate?: string | null;
   dueDateOverride?: string | null;
   correctionAvailable?: boolean;
+  masteryStatus?: string | null;
+  controlSessionId?: number | null;
 }
+
+export interface ControlQuestion {
+  questionId: number;
+  originalQuestionText: string;
+  text: string;
+  fileUrl: string | null;
+  fileContentType: string | null;
+  answer: string;
+  expectedAnswer?: string | null;
+  attachments: Attachment[];
+}
+
+export interface ControlSession {
+  id: number;
+  assignmentId: number;
+  courseId: number;
+  homeworkId: number;
+  originalSubmissionId: number;
+  correctionSubmissionId: number;
+  status: "READY" | "SUBMITTED" | "MASTERED" | "NEEDS_HELP";
+  curatorComment: string;
+  questions: ControlQuestion[];
+}
+
+export type BankExam = "EGE" | "OGE";
+export type BankDifficulty = "EASY" | "MEDIUM" | "HARD";
+export type BankVisibility = "PRACTICE" | "CONTROL_ONLY";
+
+export interface BankTask {
+  id: number;
+  exam: BankExam;
+  taskNumber: number;
+  difficulty: BankDifficulty;
+  visibility: BankVisibility;
+  topicId: number | null;
+  topicName: string | null;
+  type: QuestionType;
+  text: string;
+  options: string[];
+  fileUrl: string | null;
+  fileContentType: string | null;
+  attemptCount: number;
+  lastCorrect: boolean | null;
+}
+
+export interface BankTaskFull { task: BankTask; correctAnswer: string; }
+export interface BankTaskPage { tasks: BankTask[]; total: number; page: number; pageSize: number; }
+export interface BankTaskPageFull { tasks: BankTaskFull[]; total: number; page: number; pageSize: number; }
+export interface BankAttempt { id: number; taskId: number; answer: string; isCorrect: boolean; correctAnswer: string; submittedAt: string; }
+export interface BankTaskDetails { task: BankTask; attempts: BankAttempt[]; }
+export interface BankTaskOption { id: number; exam: BankExam; taskNumber: number; difficulty: BankDifficulty; topicName: string | null; text: string; }
 
 export interface Submission {
   id: number;
@@ -215,6 +281,7 @@ export const STATUS_LABELS: Record<string, string> = {
   IN_REVIEW: "На проверке",
   GRADED: "Оценено",
   RETURNED: "На доработке",
+  CORRECTED: "РНО выполнена",
 };
 
 export const ROLE_LABELS: Record<Role, string> = {

@@ -21,4 +21,9 @@ describe("filterAssignments", () => {
   it("explicit graded status overrides the convenience checkbox", () => {
     expect(filterAssignments(assignments, "", "GRADED", true).map((item) => item.id)).toEqual([1]);
   });
+
+  it("shows only the selected student's work together with other filters", () => {
+    expect(filterAssignments(assignments, "100", "RETURNED", false, "3").map((item) => item.id)).toEqual([2]);
+    expect(filterAssignments(assignments, "100", "RETURNED", false, "4")).toEqual([]);
+  });
 });

@@ -176,7 +176,7 @@ export default function CuratorSubmission() {
               </div>
             )}
             
-            {isOpenQuestion && qReview && (
+            {isOpenQuestion && qReview && !s.isCorrection && (s.status === "SUBMITTED" || s.status === "IN_REVIEW") && (
               <div style={{ marginTop: 12, padding: "12px 14px", background: "var(--surface-2)", borderRadius: "8px" }}>
                 <div className="row" style={{ marginBottom: 0 }}>
                   <div className="field" style={{ flex: "0 0 140px", minWidth: 140, marginBottom: 8 }}>
@@ -206,6 +206,9 @@ export default function CuratorSubmission() {
         );
       })}
 
+      {s.isCorrection ? <div className="card">Это учебная работа над ошибками. Первоначальная оценка не меняется; проверьте контрольные задачи из списка назначений.</div> :
+      (s.status === "GRADED" || s.status === "RETURNED" || !details.answers.some((answer) => answer.questionType === "TEXT_OPEN"))
+        ? <div className="card">Результат зафиксирован. Дополнительная проверка этой работы не требуется.</div> : <>
       <h2>Баллы за проверенную часть</h2>
       <div className="card">
         <div style={{ padding: "14px 16px", background: "var(--surface-2)", borderRadius: "10px", marginBottom: 16 }}>
@@ -236,6 +239,7 @@ export default function CuratorSubmission() {
           <button type="submit" disabled={busy} style={{ minWidth: "125px" }}>{busy ? "Сохранение…" : "Сохранить"}</button>
         </form>
       </div>
+      </>}
     </>
   );
 }

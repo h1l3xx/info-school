@@ -6,6 +6,7 @@ import { Empty, ErrorAlert, StatusBadge, formatDate } from "../../components/ui"
 import { isOverdue } from "../../utils/date";
 import { filterAssignments } from "../../utils/assignmentFilters";
 import PageIntro from "../../components/PageIntro";
+import SearchSelect from "../../components/SearchSelect";
 
 export default function CuratorAssignments() {
   const [assignments, setAssignments] = useState<Assignment[]>([]);
@@ -14,6 +15,7 @@ export default function CuratorAssignments() {
   const [error, setError] = useState<string | null>(null);
   const [hideGraded, setHideGraded] = useState(false);
   const [homeworkFilter, setHomeworkFilter] = useState("");
+  const [studentFilter, setStudentFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [deadlineEditing, setDeadlineEditing] = useState<Assignment | null>(null);
   const [deadlineValue, setDeadlineValue] = useState("");
@@ -79,18 +81,28 @@ export default function CuratorAssignments() {
       title: assignment.homeworkTitle,
     }])).entries(),
   ).sort((a, b) => a[1].number - b[1].number || a[0] - b[0]);
-  const filteredAssignments = filterAssignments(assignments, homeworkFilter, statusFilter, hideGraded);
+  const studentOptions = [
+    { value: "", label: "Все ученики" },
+    ...Array.from(new Map(assignments.map((assignment) => [assignment.studentId, assignment.studentName])).entries())
+      .sort((a, b) => a[1].localeCompare(b[1], "ru") || a[0] - b[0])
+      .map(([studentId, studentName]) => ({ value: String(studentId), label: studentName, hint: `ID ${studentId}` })),
+  ];
+  const filteredAssignments = filterAssignments(assignments, homeworkFilter, statusFilter, hideGraded, studentFilter);
 
   return (
     <>
       <PageIntro eyebrow="Куратор / рабочая очередь" title="Проверка заданий" description="Отслеживайте решения, сроки сдачи и работы, ожидающие проверки." />
       <div className="curator-queue-summary">
-        <div><strong>{assignments.filter(a => a.status === "IN_REVIEW" || a.status === "SUBMITTED").length}</strong><span>ждут проверки</span></div>
+        <div><strong>{assignments.filter(a => a.status === "IN_REVIEW" || a.status === "SUBMITTED" || a.masteryStatus === "SUBMITTED").length}</strong><span>ждут проверки</span></div>
         <div><strong>{assignments.filter(a => a.status === "NOT_SUBMITTED").length}</strong><span>ещё не сданы</span></div>
         <div><strong>{assignments.length}</strong><span>всего назначений</span></div>
       </div>
       <div className="curator-filters">
         <div className="curator-filter-fields">
+          <div className="curator-student-filter">
+            <label>Ученик</label>
+            <SearchSelect options={studentOptions} value={studentFilter} onChange={setStudentFilter} placeholder="Поиск по ФИО" />
+          </div>
           <select value={homeworkFilter} onChange={(e) => setHomeworkFilter(e.target.value)} aria-label="Фильтр по ДЗ">
             <option value="">Все ДЗ</option>
             {homeworkOptions.map(([homeworkId, homework]) => (
@@ -104,6 +116,7 @@ export default function CuratorAssignments() {
             <option value="IN_REVIEW">На проверке</option>
             <option value="GRADED">Оценено</option>
             <option value="RETURNED">На доработке</option>
+            <option value="CORRECTED">РНО выполнена</option>
           </select>
           <label className="hide-graded-filter">
             <input type="checkbox" checked={hideGraded} onChange={(e) => setHideGraded(e.target.checked)} />
@@ -166,11 +179,17 @@ export default function CuratorAssignments() {
                         {a.dueDate ? new Date(a.dueDate).toLocaleDateString("ru-RU") : "—"}
                         {a.dueDateOverride && <div>Индивидуальный</div>}
                       </td>
-                      <td data-label="Статус"><StatusBadge status={a.status} /></td>
+                      <td data-label="Статус">
+                        <StatusBadge status={a.status} />
+                        {a.masteryStatus && <div className="muted" style={{ marginTop: 4 }}>
+                          {a.masteryStatus === "READY" ? "Контрольные задачи выданы" : a.masteryStatus === "SUBMITTED" ? "Контрольные задачи ждут проверки" : a.masteryStatus === "MASTERED" ? "Тема усвоена" : "Нужна помощь"}
+                        </div>}
+                      </td>
                       <td data-label="Оценка">{a.grade ?? "—"}</td>
                       <td data-label="Действия">
                         <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, flexWrap: "wrap" }}>
                           <button className="secondary small" onClick={() => editDeadline(a)}>Изменить срок</button>
+                          {a.controlSessionId && <Link to={`/curator/controls/${a.controlSessionId}`} className="secondary small">Контроль</Link>}
                           <button
                             className="secondary small"
                             disabled={a.status === "NOT_SUBMITTED"}
@@ -211,7 +230,7 @@ export default function CuratorAssignments() {
                         <td>{s.grade ?? "—"}</td>
                         <td style={{ textAlign: "right" }}>
                           <Link to={`/curator/submissions/${s.id}`}>
-                            <button className="small">Проверить</button>
+                            <button className="small">{s.status === "SUBMITTED" || s.status === "IN_REVIEW" ? "Проверить" : "Посмотреть"}</button>
                           </Link>
                         </td>
                       </tr>

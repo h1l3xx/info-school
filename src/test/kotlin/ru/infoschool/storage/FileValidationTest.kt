@@ -21,6 +21,7 @@ class FileValidationTest {
             "csv" to "text/csv",
             "tsv" to "text/tab-separated-values",
             "ods" to "application/vnd.oasis.opendocument.spreadsheet",
+            "odp" to "application/vnd.oasis.opendocument.presentation",
             "doc" to "application/msword",
             "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             "docm" to "application/vnd.ms-word.document.macroEnabled.12",
@@ -67,6 +68,22 @@ class FileValidationTest {
             "Содержимое файла не соответствует формату изображения",
             FileValidation.checkImageSignature("image/png", ByteArrayInputStream("not an image".encodeToByteArray())),
         )
+    }
+
+    @Test
+    fun `student solution files allow code and office documents but reject executable extensions`() {
+        assertNull(FileValidation.checkSubmissionAttachment("solution.py", "application/octet-stream", 100, 10))
+        assertNull(FileValidation.checkSubmissionAttachment("work.xlsx", "application/octet-stream", 100, 10))
+        assertNull(FileValidation.checkSubmissionAttachment("table.ods", "application/octet-stream", 100, 10))
+        assertEquals("Недопустимый формат файла: run.exe", FileValidation.checkSubmissionAttachment("run.exe", "application/octet-stream", 100, 10))
+        assertEquals("Недопустимый формат файла: fake.png", FileValidation.checkSubmissionAttachment("fake.png", "text/plain", 100, 10))
+    }
+
+    @Test
+    fun `solution video must match extension and media type`() {
+        assertNull(FileValidation.checkSolutionVideo("analysis.mp4", "video/mp4", 100, 10))
+        assertNull(FileValidation.checkSolutionVideo("analysis.webm", "video/webm", 100, 10))
+        assertEquals("Недопустимый тип файла: video/webm", FileValidation.checkSolutionVideo("analysis.mp4", "video/webm", 100, 10))
     }
 
     private fun bytes(vararg values: Int) = ByteArrayInputStream(values.map(Int::toByte).toByteArray())

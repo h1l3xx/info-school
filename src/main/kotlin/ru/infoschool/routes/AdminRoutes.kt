@@ -18,6 +18,7 @@ import ru.infoschool.models.CreateUserRequest
 import ru.infoschool.models.EnrollRequest
 import ru.infoschool.models.ErrorResponse
 import ru.infoschool.models.HomeworkRequest
+import ru.infoschool.models.QuestionRequest
 import ru.infoschool.models.AssignCuratorRequest
 import ru.infoschool.models.BulkAssignHomeworkRequest
 import ru.infoschool.models.LinkParentRequest
@@ -31,6 +32,20 @@ import ru.infoschool.services.StatsService
 import ru.infoschool.services.UserService
 import ru.infoschool.storage.FileValidation
 import ru.infoschool.storage.StorageService
+
+private fun validateAnalog(question: QuestionRequest, hasAnalogFile: Boolean, allowLegacyBlank: Boolean = false): String? = when (question.analogSource.uppercase()) {
+    "MANUAL" -> when {
+        (question.analogText.isBlank() && !allowLegacyBlank) || question.analogText.length > 20_000 -> "Добавьте контрольный аналог к каждому вопросу (до 20 000 символов)"
+        question.analogExpectedAnswer.length > 2_000 -> "Эталон контрольного аналога слишком длинный"
+        else -> null
+    }
+    "BANK_TASK" -> when {
+        question.analogBankTaskId == null || question.analogBankTaskId <= 0 -> "Выберите задачу РНО из закрытого банка"
+        hasAnalogFile -> "Файл задачи из банка прикрепляется в самом банке"
+        else -> null
+    }
+    else -> "Неизвестный источник контрольного аналога"
+}
 
 fun Route.adminRoutes(
     config: AppConfig,
@@ -149,8 +164,20 @@ fun Route.adminRoutes(
                         call.respond(HttpStatusCode.NotFound, ErrorResponse("Курс не найден"))
                         return@post
                     }
+                    if (userService.findById(req.studentId)?.role != Role.STUDENT.name) {
+                        return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Ученик не найден"))
+                    }
                     courseService.enroll(id, req.studentId)
                     call.respond(HttpStatusCode.Created)
+                }
+
+                delete("/{id}/enrollments/{studentId}") {
+                    val courseId = call.parameters["id"]?.toLongOrNull()
+                        ?: return@delete call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id курса"))
+                    val studentId = call.parameters["studentId"]?.toLongOrNull()
+                        ?: return@delete call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id ученика"))
+                    if (courseService.unenroll(courseId, studentId)) call.respond(HttpStatusCode.NoContent)
+                    else call.respond(HttpStatusCode.NotFound, ErrorResponse("Ученик не записан на этот курс"))
                 }
 
                 get("/{id}/students") {
@@ -253,9 +280,15 @@ fun Route.adminRoutes(
                         if (req.durationMinutes != null && req.durationMinutes !in 1..1440) {
                             return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Таймер должен быть от 1 до 1440 минут"))
                         }
-                        for (q in req.questions) {
+                        for ((index, q) in req.questions.withIndex()) {
                             if (q.text.isBlank() || q.points < 1) {
                                 return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Укажите текст вопроса и положительное число баллов"))
+                            }
+                            validateAnalog(q, multipart.files.containsKey("analog_file_$index"))?.let {
+                                return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse(it))
+                            }
+                            if (q.solutionStartSeconds != null && q.solutionStartSeconds < 0) {
+                                return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Тайм-код не может быть отрицательным"))
                             }
                             val type = runCatching { QuestionType.valueOf(q.type.uppercase()) }.getOrNull()
                                 ?: return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Неизвестный тип вопроса: ${q.type}"))
@@ -282,13 +315,21 @@ fun Route.adminRoutes(
                             }
                         }
 
-                        multipart.files.values.forEach { file ->
-                            FileValidation.checkHomeworkAttachment(file.fileName, file.contentType, file.size, config.upload.maxLectureSizeMb)
+                        multipart.files.forEach { (field, file) ->
+                            val validation = if (field == "solution_video") {
+                                FileValidation.checkSolutionVideo(file.fileName, file.contentType, file.size, config.upload.maxLectureSizeMb)
+                            } else {
+                                FileValidation.checkHomeworkAttachment(file.fileName, file.contentType, file.size, config.upload.maxLectureSizeMb)
+                            }
+                            validation
                                 ?.let { return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse(it)) }
                         }
 
                         // Создаем домашнее задание без файлов
-                        val homework = homeworkService.createHomework(req, call.userPrincipal().userId)
+                        val homework = try { homeworkService.createHomework(req, call.userPrincipal().userId) }
+                            catch (error: HomeworkActionException) {
+                                return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse(error.message))
+                            }
 
                         // Получаем ID вопросов в порядке их создания
                         val questions = homeworkService.homeworkQuestionsFull(homework.id)
@@ -306,6 +347,21 @@ fun Route.adminRoutes(
                                 )
                                 homeworkService.attachFileToQuestion(question.id, key, contentType, file.size)
                             }
+                            multipart.files["analog_file_$index"]?.let { file ->
+                                val contentType = FileValidation.homeworkAttachmentContentType(file.fileName, file.contentType)!!
+                                val key = storage.upload(
+                                    storage.homeworksBucket, file.fileName, contentType, file.stream(), file.size,
+                                )
+                                homeworkService.attachFileToAnalogQuestion(question.id, key, contentType, file.size)
+                            }
+                        }
+
+                        multipart.files["solution_video"]?.let { file ->
+                            val contentType = requireNotNull(file.contentType)
+                            val key = storage.upload(
+                                storage.homeworksBucket, file.fileName, contentType, file.stream(), file.size,
+                            )
+                            homeworkService.attachSolutionVideo(homework.id, homework.revision, key, contentType, file.size)
                         }
 
                         call.respond(HttpStatusCode.Created, homework)
@@ -343,9 +399,15 @@ fun Route.adminRoutes(
                         if (req.durationMinutes != null && req.durationMinutes !in 1..1440) {
                             return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse("Таймер должен быть от 1 до 1440 минут"))
                         }
-                        for (q in req.questions) {
+                        for ((index, q) in req.questions.withIndex()) {
                             if (q.text.isBlank() || q.points < 1) {
                                 return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse("Укажите текст вопроса и положительное число баллов"))
+                            }
+                            validateAnalog(q, multipart.files.containsKey("analog_file_$index"), allowLegacyBlank = q.id != null)?.let {
+                                return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse(it))
+                            }
+                            if (q.solutionStartSeconds != null && q.solutionStartSeconds < 0) {
+                                return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse("Тайм-код не может быть отрицательным"))
                             }
                             val type = runCatching { QuestionType.valueOf(q.type.uppercase()) }.getOrNull()
                                 ?: return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse("Неизвестный тип вопроса: ${q.type}"))
@@ -365,15 +427,23 @@ fun Route.adminRoutes(
                                 return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse("Для автопроверяемого вопроса нужен эталон"))
                             }
                         }
-                        multipart.files.values.forEach { file ->
-                            FileValidation.checkHomeworkAttachment(file.fileName, file.contentType, file.size, config.upload.maxLectureSizeMb)
+                        multipart.files.forEach { (field, file) ->
+                            val validation = if (field == "solution_video") {
+                                FileValidation.checkSolutionVideo(file.fileName, file.contentType, file.size, config.upload.maxLectureSizeMb)
+                            } else {
+                                FileValidation.checkHomeworkAttachment(file.fileName, file.contentType, file.size, config.upload.maxLectureSizeMb)
+                            }
+                            validation
                                 ?.let { return@put call.respond(HttpStatusCode.BadRequest, ErrorResponse(it)) }
                         }
 
                         val homework = try {
                             homeworkService.updateHomework(id, req, call.userPrincipal().userId)
                         } catch (error: HomeworkActionException) {
-                            return@put call.respond(HttpStatusCode.Conflict, ErrorResponse(error.message))
+                            return@put call.respond(
+                                if (error.reason == ru.infoschool.services.HomeworkActionError.INVALID_PAYLOAD) HttpStatusCode.BadRequest else HttpStatusCode.Conflict,
+                                ErrorResponse(error.message),
+                            )
                         } ?: return@put call.respond(HttpStatusCode.NotFound, ErrorResponse("Домашнее задание не найдено"))
                         val questions = homeworkService.homeworkQuestionsFull(id)
                         questions.forEachIndexed { index, question ->
@@ -384,11 +454,34 @@ fun Route.adminRoutes(
                                 )
                                 homeworkService.attachFileToQuestion(question.id, key, contentType, file.size)
                             }
+                            multipart.files["analog_file_$index"]?.let { file ->
+                                val contentType = FileValidation.homeworkAttachmentContentType(file.fileName, file.contentType)!!
+                                val key = storage.upload(
+                                    storage.homeworksBucket, file.fileName, contentType, file.stream(), file.size,
+                                )
+                                homeworkService.attachFileToAnalogQuestion(question.id, key, contentType, file.size)
+                            }
+                        }
+                        multipart.files["solution_video"]?.let { file ->
+                            val contentType = requireNotNull(file.contentType)
+                            val key = storage.upload(
+                                storage.homeworksBucket, file.fileName, contentType, file.stream(), file.size,
+                            )
+                            homeworkService.attachSolutionVideo(homework.id, homework.revision, key, contentType, file.size)
                         }
                         call.respond(homework)
                     } finally {
                         multipart.close()
                     }
+                }
+                get("/{id}/solution-video") {
+                    val id = call.parameters["id"]?.toLongOrNull()
+                        ?: return@get call.respond(HttpStatusCode.BadRequest, ErrorResponse("Некорректный id"))
+                    val homework = homeworkService.getHomework(id)
+                        ?: return@get call.respond(HttpStatusCode.NotFound, ErrorResponse("Домашнее задание не найдено"))
+                    val video = homeworkService.solutionVideoForRevision(id, homework.revision)
+                        ?: return@get call.respond(HttpStatusCode.NotFound, ErrorResponse("Видеоразбор не добавлен"))
+                    call.respond(video)
                 }
                 get("/{id}/questions") {
                     val id = call.parameters["id"]?.toLongOrNull()
@@ -403,11 +496,16 @@ fun Route.adminRoutes(
                 }
                 post("/assign") {
                     val req = call.receive<AssignHomeworkRequest>()
+                    val homework = homeworkService.getHomework(req.homeworkId)
+                        ?: return@post call.respond(HttpStatusCode.NotFound, ErrorResponse("Домашнее задание не найдено"))
                     val student = userService.findById(req.studentId)
                     val curator = userService.findById(req.curatorId)
                     if (student?.role != Role.STUDENT.name || curator?.role != Role.CURATOR.name) {
                         call.respond(HttpStatusCode.BadRequest, ErrorResponse("Ученик или куратор не найдены / роли не совпадают"))
                         return@post
+                    }
+                    if (!courseService.isEnrolled(homework.courseId, req.studentId)) {
+                        return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Ученик не записан на курс"))
                     }
                     val id = homeworkService.assign(req.homeworkId, req.studentId, req.curatorId)
                     if (id == null) call.respond(HttpStatusCode.Conflict, ErrorResponse("Задание уже назначено этому ученику"))
@@ -415,12 +513,18 @@ fun Route.adminRoutes(
                 }
                 post("/bulk-assign") {
                     val req = call.receive<BulkAssignHomeworkRequest>()
+                    val homework = homeworkService.getHomework(req.homeworkId)
+                        ?: return@post call.respond(HttpStatusCode.NotFound, ErrorResponse("Домашнее задание не найдено"))
                     var successCount = 0
                     var skipCount = 0
                     for (assignment in req.assignments) {
                         val student = userService.findById(assignment.studentId)
                         val curator = userService.findById(assignment.curatorId)
                         if (student?.role != Role.STUDENT.name || curator?.role != Role.CURATOR.name) {
+                            skipCount++
+                            continue
+                        }
+                        if (!courseService.isEnrolled(homework.courseId, assignment.studentId)) {
                             skipCount++
                             continue
                         }

@@ -4,12 +4,24 @@ import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.SchemaUtils
 import org.jetbrains.exposed.sql.insertAndGetId
+import org.jetbrains.exposed.sql.insert
+import org.jetbrains.exposed.sql.update
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.jetbrains.exposed.sql.transactions.TransactionManager
 import ru.infoschool.db.CourseEnrollments
+import ru.infoschool.db.BankTasks
+import ru.infoschool.db.BankVisibility
+import ru.infoschool.db.ExamKind
+import ru.infoschool.db.TaskDifficulty
+import ru.infoschool.db.QuestionType
 import ru.infoschool.db.Courses
 import ru.infoschool.db.HomeworkAssignments
 import ru.infoschool.db.HomeworkQuestions
+import ru.infoschool.db.HomeworkSolutionVideos
+import ru.infoschool.db.ControlSessions
+import ru.infoschool.db.ControlAnswers
+import ru.infoschool.db.ControlAttachments
 import ru.infoschool.db.Homeworks
 import ru.infoschool.db.Lectures
 import ru.infoschool.db.ParentStudents
@@ -22,10 +34,13 @@ import ru.infoschool.db.Submissions
 import ru.infoschool.db.Topics
 import ru.infoschool.db.Users
 import ru.infoschool.models.AnswerRequest
+import ru.infoschool.models.BankTaskRequest
 import ru.infoschool.models.HomeworkRequest
 import ru.infoschool.models.QuestionRequest
 import ru.infoschool.models.ReviewRequest
 import ru.infoschool.models.SaveDraftRequest
+import ru.infoschool.models.SubmitControlRequest
+import ru.infoschool.models.ReviewControlRequest
 import ru.infoschool.storage.HomeworkStorage
 import java.time.Clock
 import java.time.Instant
@@ -34,6 +49,7 @@ import java.time.ZoneId
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -56,8 +72,9 @@ class HomeworkServiceTest {
         transaction(database) {
             SchemaUtils.create(
                 Users, ParentStudents, CuratorStudents, Courses, CourseEnrollments, Lectures, Topics,
-                Homeworks, HomeworkQuestions, HomeworkAssignments, Submissions, SubmissionAnswers,
-                SubmissionDrafts, SubmissionAttachments,
+                Homeworks, HomeworkQuestions, HomeworkSolutionVideos, HomeworkAssignments, Submissions, SubmissionAnswers,
+                SubmissionDrafts, SubmissionAttachments, ControlSessions, ControlAnswers, ControlAttachments,
+                BankTasks,
             )
             adminId = createUser("admin@test", Role.ADMIN)
             studentId = createUser("student@test", Role.STUDENT)
@@ -198,7 +215,8 @@ class HomeworkServiceTest {
 
     @Test
     fun `failed automatic homework immediately offers correction but statistics keep first attempt`() = runBlocking {
-        val homework = service.createHomework(homework(maxAttempts = 1), adminId)
+        val request = homework(maxAttempts = 1)
+        val homework = service.createHomework(request.copy(questions = request.questions.map { it.copy(analogText = "Контрольный аналог") }), adminId)
         val assignmentId = service.assign(homework.id, studentId, curatorId)!!
         val question = service.homeworkQuestionsFull(homework.id).single()
 
@@ -216,7 +234,8 @@ class HomeworkServiceTest {
             "",
         )
         assertTrue(corrected.submission.isCorrection)
-        assertEquals(1, corrected.submission.grade)
+        assertEquals("CORRECTED", corrected.submission.status)
+        assertNull(corrected.submission.grade)
 
         val statistics = StatisticsService(TopicService()).getStudentStatistics(studentId)
         assertEquals(0.0, statistics.averageTrialScore)
@@ -224,6 +243,155 @@ class HomeworkServiceTest {
         assertEquals(100.0, statistics.completionRate)
         assertEquals(1, statistics.trialHistory.size)
         assertEquals(0.0, statistics.trialHistory.single().score)
+    }
+
+    @Test
+    fun `perfect automatic homework closes without curator review`() = runBlocking {
+        val homework = service.createHomework(homework(), adminId)
+        val assignmentId = service.assign(homework.id, studentId, curatorId)!!
+        val question = service.homeworkQuestionsFull(homework.id).single()
+        val result = service.submitAnswers(assignmentId, listOf(AnswerRequest(question.id, "старый ответ")), "")
+        assertEquals("GRADED", result.submission.status)
+        assertEquals(1, result.submission.grade)
+        assertFalse(service.review(result.submission.id, curatorId, ReviewRequest(status = "RETURNED")))
+        assertFalse(service.attemptAvailability(assignmentId).canStart)
+        assertNull(service.latestControlSession(assignmentId))
+    }
+
+    @Test
+    fun `video unlocks after first submission and control result is separate from grade`() = runBlocking {
+        val request = homework(maxAttempts = 1).copy(questions = listOf(
+            QuestionRequest(type = "TEXT_AUTO", text = "Исходная задача", correctAnswer = "42", analogText = "Похожая задача с другими числами", solutionStartSeconds = 75),
+        ))
+        val homework = service.createHomework(request, adminId)
+        val assignmentId = service.assign(homework.id, studentId, curatorId)!!
+        val question = service.homeworkQuestionsFull(homework.id).single()
+        service.attachSolutionVideo(homework.id, homework.revision, "solution.mp4", "video/mp4", 100)
+        assertNull(service.solutionVideoForAssignment(assignmentId))
+
+        val first = service.submitAnswers(assignmentId, listOf(AnswerRequest(question.id, "0")), "")
+        assertEquals(0, first.submission.grade)
+        val video = service.solutionVideoForAssignment(assignmentId)
+        assertEquals("https://files.test/homeworks/solution.mp4", video?.url)
+        assertEquals(75, video?.startSecondsByQuestion?.get(question.id))
+
+        service.startAttempt(assignmentId)
+        val corrected = service.submitAnswers(assignmentId, listOf(AnswerRequest(question.id, "42")), "")
+        assertNull(corrected.submission.grade)
+        assertEquals("CORRECTED", corrected.submission.status)
+        val control = service.latestControlSession(assignmentId)!!
+        assertEquals("READY", control.status)
+        assertEquals(listOf(question.id), control.questions.map { it.questionId })
+        assertTrue(service.submitControl(control.id, SubmitControlRequest(listOf(AnswerRequest(question.id, "Самостоятельное решение")))))
+        assertTrue(service.reviewControl(control.id, curatorId, ReviewControlRequest("MASTERED", "Понял принцип")))
+        assertEquals("MASTERED", service.latestControlSession(assignmentId)?.status)
+        assertEquals(0, service.assignmentsOfStudent(studentId).single().grade)
+        assertTrue(service.deleteHomework(homework.id))
+    }
+
+    @Test
+    fun `bank analog is private and stays fixed across bank edits and homework revisions`() = runBlocking {
+        val bankId = transaction {
+            BankTasks.insertAndGetId {
+                it[exam] = ExamKind.EGE
+                it[taskNumber] = 24
+                it[difficulty] = TaskDifficulty.HARD
+                it[visibility] = BankVisibility.CONTROL_ONLY
+                it[type] = QuestionType.TEXT_OPEN
+                it[text] = "Напишите программу для новых данных"
+                it[correctAnswer] = "Эталонное решение"
+                it[fileKey] = "bank-input.txt"
+                it[contentType] = "text/plain"
+                it[sizeBytes] = 10
+                it[createdBy] = adminId
+                it[createdAt] = LocalDateTime.now()
+            }.value
+        }
+        val request = homework(maxAttempts = 1).copy(questions = listOf(
+            QuestionRequest(type = "TEXT_AUTO", text = "Исходная задача", correctAnswer = "42", analogSource = "BANK_TASK", analogBankTaskId = bankId),
+        ))
+        val homework = service.createHomework(request, adminId)
+        val assignmentId = service.assign(homework.id, studentId, curatorId)!!
+        val question = service.homeworkQuestionsFull(homework.id).single()
+        assertEquals(bankId, question.analogBankTaskId)
+        assertEquals("Напишите программу для новых данных", question.analogText)
+        assertEquals("Эталонное решение", question.analogExpectedAnswer)
+        assertEquals("https://files.test/homeworks/bank-input.txt", question.analogFileUrl)
+        assertFailsWith<IllegalArgumentException> {
+            TaskBankService(FakeHomeworkStorage()).update(
+                bankId,
+                BankTaskRequest("EGE", 24, "HARD", visibility = "PRACTICE", type = "TEXT_AUTO", text = "Напишите программу", correctAnswer = "42"),
+            )
+        }
+
+        service.submitAnswers(assignmentId, listOf(AnswerRequest(question.id, "0")), "")
+        service.startAttempt(assignmentId)
+        service.submitAnswers(assignmentId, listOf(AnswerRequest(question.id, "42")), "")
+        val studentControl = service.latestControlSession(assignmentId)!!
+        assertNull(studentControl.questions.single().expectedAnswer)
+        assertEquals("Эталонное решение", service.controlSession(studentControl.id, includeExpectedAnswer = true)?.questions?.single()?.expectedAnswer)
+
+        transaction {
+            BankTasks.update({ BankTasks.id eq bankId }) {
+                it[text] = "Позже переписали условие"
+                it[correctAnswer] = "Другой ответ"
+                it[active] = false
+            }
+        }
+        val edited = service.updateHomework(homework.id, request.copy(questions = listOf(request.questions.single().copy(id = question.id))), adminId)!!
+        assertEquals(2, edited.revision)
+        val latest = service.homeworkQuestionsFull(homework.id).single()
+        assertEquals("Напишите программу для новых данных", latest.analogText)
+        assertEquals("Эталонное решение", latest.analogExpectedAnswer)
+        assertEquals("https://files.test/homeworks/bank-input.txt", latest.analogFileUrl)
+    }
+
+    @Test
+    fun `legacy homework without analog keeps graded correction without control session`() = runBlocking {
+        val homework = service.createHomework(homework(maxAttempts = 1), adminId)
+        val assignmentId = service.assign(homework.id, studentId, curatorId)!!
+        val question = service.homeworkQuestionsFull(homework.id).single()
+        service.submitAnswers(assignmentId, listOf(AnswerRequest(question.id, "ошибка")), "")
+        service.startAttempt(assignmentId)
+        val corrected = service.submitAnswers(assignmentId, listOf(AnswerRequest(question.id, "старый ответ")), "")
+        assertEquals("GRADED", corrected.submission.status)
+        assertEquals(1, corrected.submission.grade)
+        assertNull(service.latestControlSession(assignmentId))
+    }
+
+    @Test
+    fun `rno remains available after original deadline without a timer`() = runBlocking {
+        val request = homework(dueDate = "2026-09-20T10:01:00", durationMinutes = 1)
+        val homework = service.createHomework(request.copy(questions = request.questions.map { it.copy(analogText = "Контрольный аналог") }), adminId)
+        val assignmentId = service.assign(homework.id, studentId, curatorId)!!
+        val question = service.homeworkQuestionsFull(homework.id).single()
+        service.startAttempt(assignmentId)
+        service.submitAnswers(assignmentId, listOf(AnswerRequest(question.id, "ошибка")), "")
+        clock.advanceSeconds(61)
+        assertTrue(service.attemptAvailability(assignmentId).isCorrection)
+        val correction = service.startAttempt(assignmentId)
+        assertNull(correction.expiresAt)
+        service.saveDraft(assignmentId, SaveDraftRequest(homework.revision, listOf(AnswerRequest(question.id, "старый ответ"))))
+        assertEquals("CORRECTED", service.submitAnswers(assignmentId, listOf(AnswerRequest(question.id, "старый ответ")), "").submission.status)
+    }
+
+    @Test
+    fun `inactive assignment is inaccessible to student but remains in history`() = runBlocking {
+        val homework = service.createHomework(homework(), adminId)
+        val assignmentId = service.assign(homework.id, studentId, curatorId)!!
+        transaction {
+            CourseEnrollments.insert {
+                it[courseId] = this@HomeworkServiceTest.courseId
+                it[this.studentId] = this@HomeworkServiceTest.studentId
+            }
+        }
+        assertEquals(studentId, service.assignmentOwner(assignmentId, activeOnly = true)?.first)
+        transaction {
+            HomeworkAssignments.update({ HomeworkAssignments.id eq assignmentId }) { it[active] = false }
+        }
+        assertNull(service.assignmentOwner(assignmentId, activeOnly = true))
+        assertEquals(studentId, service.assignmentOwner(assignmentId)?.first)
+        assertTrue(service.assignmentsOfStudent(studentId).isEmpty())
     }
 
     @Test
@@ -317,11 +485,11 @@ class HomeworkServiceTest {
         service.startAttempt(assignmentId)
         service.addDraftAttachment(assignmentId, question.id, "first", "first.png", "image/png", 100)
         val first = service.submitAnswers(assignmentId, listOf(AnswerRequest(question.id, "первый")), "")
-        assertTrue(service.review(first.submission.id, curatorId, ReviewRequest(status = "RETURNED")))
+        assertTrue(service.attemptAvailability(assignmentId).isCorrection)
 
         service.startAttempt(assignmentId)
         service.addDraftAttachment(assignmentId, question.id, "rework", "rework.png", "image/png", 100)
-        val second = service.submitAnswers(assignmentId, listOf(AnswerRequest(question.id, "исправлено")), "")
+        val second = service.submitAnswers(assignmentId, listOf(AnswerRequest(question.id, "старый ответ")), "")
         assertEquals(listOf("first.png"), service.submissionDetails(first.submission.id, false)?.attachments?.map { it.originalName })
         assertEquals(listOf("rework.png"), second.attachments.map { it.originalName })
         assertEquals(question.id, second.attachments.single().questionId)

@@ -94,6 +94,12 @@ data class QuestionRequest(
     val correctAnswer: String = "",
     val points: Int = 1,
     val keepExistingFile: Boolean = true,
+    val solutionStartSeconds: Int? = null,
+    val analogText: String = "",
+    val analogSource: String = "MANUAL",
+    val analogBankTaskId: Long? = null,
+    val analogExpectedAnswer: String = "",
+    val keepExistingAnalogFile: Boolean = true,
 )
 
 @Serializable
@@ -109,6 +115,7 @@ data class HomeworkRequest(
     /** null — обычное ДЗ без таймера. */
     val durationMinutes: Int? = null,
     val questions: List<QuestionRequest> = emptyList(),
+    val keepExistingSolutionVideo: Boolean = true,
 )
 
 /** Вопрос для ученика — без эталонного ответа. */
@@ -134,6 +141,119 @@ data class QuestionFullDto(
     val points: Int,
     val fileUrl: String? = null,
     val fileContentType: String? = null,
+    val solutionStartSeconds: Int? = null,
+    val analogText: String = "",
+    val analogSource: String = "MANUAL",
+    val analogBankTaskId: Long? = null,
+    val analogExpectedAnswer: String = "",
+    val analogFileUrl: String? = null,
+    val analogFileContentType: String? = null,
+)
+
+@Serializable
+data class ControlQuestionDto(
+    val questionId: Long,
+    val originalQuestionText: String,
+    val text: String,
+    val fileUrl: String? = null,
+    val fileContentType: String? = null,
+    val answer: String = "",
+    /** Заполняется только в ответе куратору. */
+    val expectedAnswer: String? = null,
+    val attachments: List<AttachmentDto> = emptyList(),
+)
+
+@Serializable
+data class ControlSessionDto(
+    val id: Long,
+    val assignmentId: Long,
+    val courseId: Long,
+    val homeworkId: Long,
+    val originalSubmissionId: Long,
+    val correctionSubmissionId: Long,
+    val status: String,
+    val curatorComment: String = "",
+    val questions: List<ControlQuestionDto>,
+)
+
+@Serializable
+data class SubmitControlRequest(val answers: List<AnswerRequest>)
+
+@Serializable
+data class ReviewControlRequest(val status: String, val comment: String = "", val followupHomeworkId: Long? = null)
+
+@Serializable
+data class BankTaskRequest(
+    val exam: String,
+    val taskNumber: Int,
+    val difficulty: String,
+    val visibility: String = "PRACTICE",
+    val topicId: Long? = null,
+    val type: String,
+    val text: String,
+    val options: List<String> = emptyList(),
+    val correctAnswer: String,
+    val keepExistingFile: Boolean = true,
+)
+
+@Serializable
+data class BankTaskDto(
+    val id: Long,
+    val exam: String,
+    val taskNumber: Int,
+    val difficulty: String,
+    val visibility: String = "PRACTICE",
+    val topicId: Long? = null,
+    val topicName: String? = null,
+    val type: String,
+    val text: String,
+    val options: List<String>,
+    val fileUrl: String? = null,
+    val fileContentType: String? = null,
+    val attemptCount: Int = 0,
+    val lastCorrect: Boolean? = null,
+)
+
+@Serializable
+data class BankTaskFullDto(val task: BankTaskDto, val correctAnswer: String)
+
+@Serializable
+data class BankTaskPageDto(val tasks: List<BankTaskDto>, val total: Long, val page: Int, val pageSize: Int)
+
+@Serializable
+data class BankTaskPageFullDto(val tasks: List<BankTaskFullDto>, val total: Long, val page: Int, val pageSize: Int)
+
+@Serializable
+data class BankAttemptRequest(val answer: String)
+
+@Serializable
+data class BankAttemptDto(
+    val id: Long,
+    val taskId: Long,
+    val answer: String,
+    val isCorrect: Boolean,
+    val correctAnswer: String,
+    val submittedAt: String,
+)
+
+@Serializable
+data class BankTaskDetailsDto(val task: BankTaskDto, val attempts: List<BankAttemptDto>)
+
+@Serializable
+data class BankTaskOptionDto(
+    val id: Long,
+    val exam: String,
+    val taskNumber: Int,
+    val difficulty: String,
+    val topicName: String? = null,
+    val text: String,
+)
+
+@Serializable
+data class SolutionVideoDto(
+    val url: String,
+    val contentType: String,
+    val startSecondsByQuestion: Map<Long, Int>,
 )
 
 @Serializable
@@ -271,6 +391,8 @@ data class AssignmentDto(
     val baseDueDate: String? = null,
     val dueDateOverride: String? = null,
     val correctionAvailable: Boolean = false,
+    val masteryStatus: String? = null,
+    val controlSessionId: Long? = null,
 )
 
 @Serializable
