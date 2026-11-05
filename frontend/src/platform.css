@@ -515,6 +515,20 @@ a { color: var(--primary-strong); text-decoration-thickness: 1px; text-underline
 .admin-course-card h2 { font-size: 19px; }
 .section-heading { margin-top: 38px !important; }
 
+.release-notes { max-width: 920px; }
+.release-notes-header h2 { margin: 16px 0 6px; }
+.release-notes-header p { margin: 0; color: var(--text-muted); }
+.release-notes-meta { display: flex; align-items: center; gap: 12px; color: var(--text-muted); font-size: 13px; }
+.release-notes-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 24px 0 6px; }
+.release-notes-nav a { padding: 7px 11px; border: 1px solid var(--border); border-radius: 8px; color: var(--primary-strong); background: var(--surface-2); font-size: 13px; text-decoration: none; }
+.release-notes-nav a:hover, .release-notes-nav a:focus-visible { background: var(--primary-soft); }
+.release-notes-section { padding-top: 22px; scroll-margin-top: 24px; }
+.release-notes-section + .release-notes-section { margin-top: 20px; border-top: 1px solid var(--border); }
+.release-notes-section h3 { margin: 0 0 10px; }
+.release-notes-section ul { max-width: 760px; margin: 0; padding-left: 23px; }
+.release-notes-section li { padding-left: 4px; line-height: 1.7; }
+.release-notes-section li + li { margin-top: 10px; }
+
 .layout .mobile-menu-toggle {
   width: 44px;
   height: 44px;

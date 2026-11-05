@@ -9,6 +9,7 @@ import AdminCourseDetail from "./pages/admin/AdminCourseDetail";
 import AdminHomeworkNew from "./pages/admin/AdminHomeworkNew";
 import AdminTaskBank from "./pages/admin/AdminTaskBank";
 import AdminStats from "./pages/admin/AdminStats";
+import AdminReleaseNotes from "./pages/admin/AdminReleaseNotes";
 import AdminTopics from "./pages/admin/AdminTopics";
 import AdminStudentDetail from "./pages/admin/AdminStudentDetail";
 import AdminCuratorDetail from "./pages/admin/AdminCuratorDetail";
@@ -58,6 +59,11 @@ const icon = {
   clipboard: (
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" /><rect x="8" y="2" width="8" height="4" rx="1" ry="1" />
+    </svg>
+  ),
+  notes: (
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M8 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8l-5-5H8z" /><path d="M16 3v5h5" /><path d="M8 13h8M8 17h8" />
     </svg>
   ),
   heart: (
@@ -146,6 +152,7 @@ function Nav() {
             <NavLink to="/admin/topics" onClick={closeMenu}>{icon.tag} Темы ДЗ</NavLink>
             <NavLink to="/admin/task-bank" onClick={closeMenu}>{icon.clipboard} Банк заданий</NavLink>
             <NavLink to="/admin/stats" onClick={closeMenu}>{icon.chart} Статистика</NavLink>
+            <NavLink to="/admin/release-notes" onClick={closeMenu}>{icon.notes} Патчноут</NavLink>
             <a href="/grafana/d/egepolis-infra/" target="_blank" rel="noopener noreferrer" onClick={closeMenu}>
               {icon.chart} Мониторинг
             </a>
@@ -217,6 +224,7 @@ export default function App() {
               <Route path="/admin/topics" element={<AdminTopics />} />
               <Route path="/admin/task-bank" element={<AdminTaskBank />} />
               <Route path="/admin/stats" element={<AdminStats />} />
+              <Route path="/admin/release-notes" element={<AdminReleaseNotes />} />
             </>
           )}
           {user.role === "CURATOR" && (
