@@ -2,6 +2,10 @@ services:
   backend:
     build: .
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     environment:
       DATABASE_URL: jdbc:postgresql://postgres:5432/infoschool
       DATABASE_USER: infoschool
@@ -13,6 +17,7 @@ services:
       S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost/s3}
       S3_ACCESS_KEY: ${MINIO_USER:-minioadmin}
       S3_SECRET_KEY: ${MINIO_PASSWORD:-minioadmin}
+      STUDENT_UPLOAD_TEMP_DIR: /tmp/student-uploads
       JWT_SECRET: ${JWT_SECRET:-change-me-in-production}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@infoschool.local}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin12345}
@@ -27,6 +32,8 @@ services:
       resources:
         limits:
           memory: 1536M
+    tmpfs:
+      - /tmp/student-uploads:rw,noexec,nosuid,nodev,size=128m,uid=10001,gid=10001,mode=0700
 
   postgres:
     image: mirror.gcr.io/library/postgres:17-alpine

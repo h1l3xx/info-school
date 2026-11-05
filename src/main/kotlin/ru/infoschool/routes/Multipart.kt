@@ -46,14 +46,15 @@ class MultipartResultWithFiles(
 }
 
 private const val UPLOAD_BUFFER_SIZE = 64 * 1024
+private val DEFAULT_UPLOAD_TEMP_DIRECTORY: Path = Path.of(System.getProperty("java.io.tmpdir"))
 
 /**
  * Сохраняет файл на диск небольшими блоками, чтобы размер загрузки не влиял на heap JVM.
  * Размер дополнительно проверяется при чтении потока и не зависит от деталей multipart-парсера.
  */
-private suspend fun PartData.FileItem.toUploadedFile(maxSizeBytes: Long): UploadedFile =
+private suspend fun PartData.FileItem.toUploadedFile(maxSizeBytes: Long, tempDirectory: Path): UploadedFile =
     withContext(Dispatchers.IO) {
-        val tempFile = Files.createTempFile("infoschool-upload-", ".tmp")
+        val tempFile = Files.createTempFile(tempDirectory, "infoschool-upload-", ".tmp")
         try {
             val size = provider().toInputStream().use { input ->
                 Files.newOutputStream(tempFile).use { output ->
@@ -98,6 +99,7 @@ private fun Throwable.normalizeMultipartLimitException(maxSizeBytes: Long): Thro
 suspend fun RoutingCall.readMultipart(
     maxSizeBytes: Long,
     maxRequestBytes: Long = maxSizeBytes,
+    tempDirectory: Path = DEFAULT_UPLOAD_TEMP_DIRECTORY,
 ): MultipartResult {
     var file: UploadedFile? = null
     val fields = mutableMapOf<String, String>()
@@ -107,7 +109,7 @@ suspend fun RoutingCall.readMultipart(
             try {
                 when (part) {
                     is PartData.FileItem -> {
-                        if (file == null) file = part.toUploadedFile(maxSizeBytes)
+                        if (file == null) file = part.toUploadedFile(maxSizeBytes, tempDirectory)
                     }
                     is PartData.FormItem -> fields[part.name ?: ""] = part.value
                     else -> Unit
@@ -139,7 +141,7 @@ suspend fun RoutingCall.readMultipartWithFiles(maxSizeBytes: Long): MultipartRes
                 when (part) {
                     is PartData.FileItem -> {
                         val name = part.name ?: "file"
-                        files.put(name, part.toUploadedFile(maxSizeBytes))?.close()
+                        files.put(name, part.toUploadedFile(maxSizeBytes, DEFAULT_UPLOAD_TEMP_DIRECTORY))?.close()
                     }
                     is PartData.FormItem -> fields[part.name ?: ""] = part.value
                     else -> Unit

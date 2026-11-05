@@ -27,6 +27,7 @@ import ru.infoschool.services.HomeworkService
 import ru.infoschool.storage.FileValidation
 import ru.infoschool.services.StatsService
 import ru.infoschool.storage.StorageService
+import java.nio.file.Path
 
 fun Route.studentRoutes(
     config: AppConfig,
@@ -35,6 +36,9 @@ fun Route.studentRoutes(
     statsService: StatsService,
     storage: StorageService,
 ) {
+    val studentUploadTempDirectory = Path.of(
+        System.getenv("STUDENT_UPLOAD_TEMP_DIR") ?: System.getProperty("java.io.tmpdir")
+    )
     requireRole(Role.STUDENT) {
         route("/student") {
 
@@ -138,7 +142,7 @@ fun Route.studentRoutes(
                     return@post call.respond(HttpStatusCode.Forbidden, ErrorResponse("Нет доступа к контрольной работе"))
                 }
                 val maxBytes = minOf(config.upload.maxSubmissionSizeMb, 10L) * 1024 * 1024
-                val multipart = call.readMultipart(maxBytes, maxBytes + 1024 * 1024)
+                val multipart = call.readMultipart(maxBytes, maxBytes + 1024 * 1024, studentUploadTempDirectory)
                 try {
                     val file = multipart.file
                         ?: return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Файл не передан"))
@@ -246,7 +250,7 @@ fun Route.studentRoutes(
                 if (call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()?.let { it > maxBytes + 1024 * 1024 } == true) {
                     return@post call.respond(HttpStatusCode.PayloadTooLarge, ErrorResponse("Файл превышает допустимый размер"))
                 }
-                val multipart = call.readMultipart(maxBytes, maxBytes + 1024 * 1024)
+                val multipart = call.readMultipart(maxBytes, maxBytes + 1024 * 1024, studentUploadTempDirectory)
                 try {
                     val file = multipart.file
                         ?: return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Файл не передан"))
