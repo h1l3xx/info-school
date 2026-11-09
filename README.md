@@ -4,14 +4,15 @@
 Стек: **Kotlin + Ktor 3 (Netty)** backend, **React + Vite + TypeScript** frontend,
 PostgreSQL, Redis, MinIO (S3), Nginx.
 
+Отчёты о развёртывании: [шесть лабораторных работ](docs/labs/README.md).
+
 ## Архитектура
 
 ```
-Браузер ──HTTPS──> Nginx ──┬──> React SPA (статика)
-                           ├──> Ktor Backend ──> PostgreSQL (данные)
-                           │        │       └──> Redis (кэш, сессии, rate limit)
-                           │        └── выдаёт presigned-ссылки ──┐
-                           └──> MinIO (S3) <── файлы отдаются напрямую, минуя backend
+Браузер ──HTTPS──> Caddy ──> Nginx ──┬──> React SPA (статика)
+                                     ├──> Ktor Backend ──> PostgreSQL (данные)
+                                     │        └──> Redis (кэш, сессии, rate limit)
+                                     └──> MinIO (S3) <── файлы по presigned-ссылкам
 ```
 
 ## Домашние задания
@@ -41,10 +42,13 @@ PostgreSQL, Redis, MinIO (S3), Nginx.
 
 - **Авторизация**: JWT (access 30 мин) + refresh-токены с ротацией, хранятся в Redis.
 - **RBAC**: роли `ADMIN`, `CURATOR`, `STUDENT`, `PARENT`; проверка на уровне маршрутов.
-- **Пароли**: bcrypt (cost 12).
+- **Пароли**: bcrypt (cost 10).
 - **Файлы**: лекции и решения хранятся в MinIO; backend проверяет права и выдаёт
   временную presigned-ссылку, файл отдаёт Nginx + MinIO (backend не участвует в передаче).
-- **Rate limiting**: fixed-window в Redis — 10 попыток входа/мин, 300 запросов/мин по IP.
+- **Rate limiting**: Redis — 10 запросов входа/мин по IP и нарастающие паузы
+  после неверных паролей; API — 300 запросов/мин на вошедшего пользователя,
+  общий предел 1200/мин по IP; без токена — 300/мин по IP. Файлы и видео
+  по presigned-ссылкам передаются без участия backend.
 - **Кэш**: список курсов кэшируется в Redis на 5 минут.
 
 ## Запуск

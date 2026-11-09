@@ -1,0 +1,88 @@
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH'
+
+stages:
+  - lint
+  - test
+  - build
+  - publish
+
+variables:
+  GIT_DEPTH: "0"
+
+lint:
+  stage: lint
+  image: python:3.12-alpine
+  before_script:
+    - apk add --no-cache git
+  script:
+    - python3 scripts/ci/check_style.py
+
+test_backend:
+  stage: test
+  image: eclipse-temurin:17-jdk-jammy
+  variables:
+    GRADLE_USER_HOME: "$CI_PROJECT_DIR/.gradle-ci"
+  cache:
+    key: gradle-cache
+    paths:
+      - .gradle-ci/caches/
+      - .gradle-ci/wrapper/
+  script:
+    - ./gradlew test --no-daemon
+
+test_frontend:
+  stage: test
+  image: node:22-alpine
+  cache:
+    key: npm-cache
+    paths:
+      - frontend/.npm/
+  script:
+    - cd frontend
+    - npm ci --cache .npm --no-audit --no-fund
+    - npm test -- --run
+    - npm run build
+
+.docker_job:
+  image: docker:27.5.1-cli
+  tags:
+    - info-school-dind
+  services:
+    - name: docker:27.5.1-dind
+      alias: docker
+  variables:
+    DOCKER_HOST: tcp://docker:2375
+    DOCKER_TLS_CERTDIR: ""
+  before_script:
+    - docker info
+    - printf '%s' "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin
+
+build_backend:
+  extends: .docker_job
+  stage: build
+  rules:
+    - if: '$CI_COMMIT_BRANCH'
+  script:
+    - export CANDIDATE_IMAGE="$CI_REGISTRY_IMAGE/backend:ci-$CI_PIPELINE_ID-$CI_COMMIT_SHORT_SHA"
+    - docker build --pull --tag "$CANDIDATE_IMAGE" .
+    - docker push "$CANDIDATE_IMAGE"
+
+publish_backend:
+  extends: .docker_job
+  stage: publish
+  rules:
+    - if: '$CI_COMMIT_BRANCH'
+  script:
+    - export CANDIDATE_IMAGE="$CI_REGISTRY_IMAGE/backend:ci-$CI_PIPELINE_ID-$CI_COMMIT_SHORT_SHA"
+    - export VERSION_IMAGE="$CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHORT_SHA"
+    - docker pull "$CANDIDATE_IMAGE"
+    - docker tag "$CANDIDATE_IMAGE" "$VERSION_IMAGE"
+    - docker push "$VERSION_IMAGE"
+    - |
+      if [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ]; then
+        docker tag "$VERSION_IMAGE" "$CI_REGISTRY_IMAGE/backend:main"
+        docker push "$CI_REGISTRY_IMAGE/backend:main"
+      fi

@@ -1,10 +1,17 @@
 .gradle/
+.gradle-ci/
 build/
 node_modules/
 frontend/dist/
+frontend/.npm/
+frontend/tsconfig.tsbuildinfo
+__pycache__/
+*.pyc
 .idea/
 *.iml
 .env
+.env.*
+!.env.production.example
 .DS_Store
 
 # Локальная инструкция по production-релизам; не публиковать вместе с кодом.
