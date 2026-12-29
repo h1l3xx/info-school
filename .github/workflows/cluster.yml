@@ -140,6 +140,7 @@ jobs:
     environment: cluster-lab
     timeout-minutes: 20
     env:
+      KUBECONFIG: /home/runner/.kube/config
       BACKEND_IMAGE: ghcr.io/${{ needs.images.outputs.repository }}/backend@${{ needs.images.outputs.backend }}
       FRONTEND_IMAGE: ghcr.io/${{ needs.images.outputs.repository }}/frontend@${{ needs.images.outputs.frontend }}
       EXPECTED_REVISION: ${{ github.sha }}

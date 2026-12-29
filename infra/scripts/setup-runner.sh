@@ -22,5 +22,11 @@ if [[ ! -f /home/runner/actions-runner/.runner ]]; then
   ./svc.sh install runner
 fi
 cd /home/runner/actions-runner
-./svc.sh start
+# K3s's kubectl wrapper otherwise selects /etc/rancher/k3s/k3s.yaml.
+service=actions.runner.h1l3xx-info-school.infoschool-k8s-control.service
+install -d -m 755 "/etc/systemd/system/$service.d"
+printf '[Service]\nEnvironment=KUBECONFIG=/home/runner/.kube/config\n' \
+  > "/etc/systemd/system/$service.d/kubeconfig.conf"
+systemctl daemon-reload
+systemctl restart "$service"
 rm -f "$token_file" "$kubeconfig"
