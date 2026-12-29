@@ -12,7 +12,20 @@ __pycache__/
 .env
 .env.*
 !.env.production.example
+/garage/garage.toml
 .DS_Store
 
 # Локальная инструкция по production-релизам; не публиковать вместе с кодом.
 /RELEASE_RUNBOOK.local.md
+
+# Terraform, kubeconfigs and generated cluster credentials.
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+crash.log
+/infra/local/
+/artifacts/

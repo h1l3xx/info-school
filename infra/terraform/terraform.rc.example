@@ -1,0 +1,8 @@
+# Optional: use only when the Terraform registry is unreachable from the host.
+# Create the mirror with terraform providers mirror -platform=linux_amd64.
+provider_installation {
+  filesystem_mirror {
+    path    = "/root/info-school-cluster/tools/info-school-provider-mirror"
+    include = ["registry.terraform.io/dmacvicar/libvirt"]
+  }
+}

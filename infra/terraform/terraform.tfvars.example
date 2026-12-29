@@ -1,0 +1,4 @@
+ssh_public_key = "ssh-ed25519 REPLACE_WITH_YOUR_PUBLIC_KEY"
+k3s_token      = "REPLACE_WITH_OUTPUT_OF_OPENSSL_RAND_HEX_32"
+# libvirt_uri = "qemu:///system"
+# network_cidr = "10.77.0.0/24"

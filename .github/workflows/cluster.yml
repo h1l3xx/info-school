@@ -1,0 +1,151 @@
+name: Test, build and deploy to K3s
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cluster-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+      - run: ./gradlew test --no-daemon
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run build
+
+  infrastructure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+      - run: terraform -chdir=infra/terraform fmt -check
+      - run: terraform -chdir=infra/terraform init -backend=false -lockfile=readonly
+      - run: terraform -chdir=infra/terraform validate
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: v1.36.8
+      - uses: azure/setup-helm@v4.3.0
+        with:
+          version: v3.17.3
+      - run: |
+          for script in infra/scripts/*.sh; do bash -n "$script"; done
+          python3 -m py_compile infra/scripts/*.py
+          python3 -m json.tool infra/monitoring/cluster.json >/dev/null
+          kubectl kustomize infra/k8s/base > /tmp/application.yaml
+          kubectl kustomize infra/monitoring > /tmp/monitoring.yaml
+          helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+          helm template monitor prometheus-community/kube-prometheus-stack \
+            --version 96.11.1 --namespace monitoring \
+            --values infra/monitoring/values.yaml > /tmp/monitoring-stack.yaml
+          python3 - <<'PY'
+          import base64
+          import pathlib
+          import re
+          rendered = pathlib.Path('/tmp/monitoring-stack.yaml').read_text()
+          encoded = re.search(r'^  alertmanager\.yaml: ["\x27]?([A-Za-z0-9+/=]+)', rendered, re.MULTILINE)
+          assert encoded, 'Rendered Alertmanager configuration is missing'
+          pathlib.Path('/tmp/alertmanager.yaml').write_bytes(base64.b64decode(encoded.group(1)))
+          PY
+          docker run --rm --entrypoint /bin/amtool \
+            --volume /tmp/alertmanager.yaml:/etc/alertmanager/alertmanager.yaml:ro \
+            quay.io/prometheus/alertmanager:v0.35.1-distroless \
+            check-config /etc/alertmanager/alertmanager.yaml
+
+  images:
+    if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    needs: [backend, frontend, infrastructure]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      backend: ${{ steps.backend.outputs.digest }}
+      frontend: ${{ steps.frontend.outputs.digest }}
+      repository: ${{ steps.metadata.outputs.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: metadata
+        run: |
+          echo "repository=${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          echo "APP_VERSION=$(cat VERSION)" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        id: backend
+        with:
+          context: .
+          file: Dockerfile
+          push: true
+          tags: ghcr.io/${{ steps.metadata.outputs.repository }}/backend:${{ github.sha }}
+          build-args: |
+            APP_VERSION=${{ env.APP_VERSION }}
+            APP_REVISION=${{ github.sha }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+      - uses: docker/build-push-action@v6
+        id: frontend
+        with:
+          context: .
+          file: nginx/Dockerfile
+          push: true
+          tags: ghcr.io/${{ steps.metadata.outputs.repository }}/frontend:${{ github.sha }}
+          build-args: |
+            APP_VERSION=${{ env.APP_VERSION }}
+            APP_REVISION=${{ github.sha }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+
+  deploy:
+    needs: images
+    if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    # Register this runner INSIDE the lab VM, never on the production Docker host.
+    runs-on: [self-hosted, linux, x64, infoschool-k8s]
+    environment: cluster-lab
+    timeout-minutes: 20
+    env:
+      BACKEND_IMAGE: ghcr.io/${{ needs.images.outputs.repository }}/backend@${{ needs.images.outputs.backend }}
+      FRONTEND_IMAGE: ghcr.io/${{ needs.images.outputs.repository }}/frontend@${{ needs.images.outputs.frontend }}
+      EXPECTED_REVISION: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy exact tested images and verify both revisions
+        run: bash infra/scripts/deploy.sh
+      - name: Cluster diagnostics
+        if: failure()
+        run: |
+          kubectl -n info-school get pods -o wide
+          kubectl -n info-school get events --sort-by=.lastTimestamp | tail -40

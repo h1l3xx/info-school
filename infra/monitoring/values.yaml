@@ -1,0 +1,109 @@
+# Small, separate lab. Nothing is installed into the production Compose stack.
+grafana:
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  grafana.ini:
+    server:
+      root_url: "%(protocol)s://%(domain)s/grafana/"
+      serve_from_sub_path: true
+    users:
+      allow_sign_up: false
+    analytics:
+      reporting_enabled: false
+  persistence:
+    enabled: true
+    storageClassName: local-path
+    size: 1Gi
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {cpu: 500m, memory: 384Mi}
+  serviceMonitor:
+    path: /grafana/metrics
+  sidecar:
+    dashboards:
+      searchNamespace: monitoring
+
+prometheus:
+  prometheusSpec:
+    retention: 3d
+    retentionSize: 3GB
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests: {cpu: 100m, memory: 384Mi}
+      limits: {cpu: "1", memory: 1536Mi}
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: local-path
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests: {storage: 5Gi}
+
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests: {cpu: 25m, memory: 32Mi}
+      limits: {cpu: 250m, memory: 128Mi}
+  config:
+    route:
+      receiver: lab
+      group_by: [alertname, instance]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      routes: []
+    receivers:
+      - name: lab
+    # Alerts are visible in Alertmanager. Add an actual receiver separately.
+
+# K3s exposes these components on loopback; do not generate false TargetDown alerts.
+kubeControllerManager: {enabled: false}
+kubeScheduler: {enabled: false}
+kubeProxy: {enabled: false}
+kubeEtcd: {enabled: false}
+defaultRules:
+  rules:
+    kubeControllerManager: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+    kubeProxy: false
+    etcd: false
+
+additionalPrometheusRulesMap:
+  info-school-lab:
+    groups:
+      - name: info-school.nodes
+        rules:
+          - alert: LabNodeCPUHigh
+            expr: 100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) > 85
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "CPU >85% on {{ $labels.instance }} for 10 minutes"
+          - alert: LabNodeMemoryHigh
+            expr: 100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 85
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "RAM >85% on {{ $labels.instance }} for 10 minutes"
+          - alert: LabNodeDiskLow
+            expr: node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} < 0.15
+            for: 10m
+            labels: {severity: warning}
+            annotations:
+              summary: "Less than 15% disk available on {{ $labels.instance }}"
+          - alert: LabNodeNotReady
+            expr: kube_node_status_condition{condition="Ready",status="true"} == 0
+            for: 2m
+            labels: {severity: critical}
+            annotations:
+              summary: "Kubernetes node {{ $labels.node }} is not Ready"
+          - alert: LabBackendUnavailable
+            expr: kube_deployment_status_replicas_available{namespace="info-school",deployment="backend"} < 1
+            for: 2m
+            labels: {severity: critical}
+            annotations:
+              summary: "Info School backend has no ready replica"

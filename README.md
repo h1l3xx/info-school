@@ -2,9 +2,14 @@
 
 Веб-система для организации образовательного процесса (см. `plan.md`).
 Стек: **Kotlin + Ktor 3 (Netty)** backend, **React + Vite + TypeScript** frontend,
-PostgreSQL, Redis, MinIO (S3), Nginx.
+PostgreSQL, Redis, Garage (S3 в production), Nginx. Локальная среда использует MinIO.
 
 Отчёты о развёртывании: [шесть лабораторных работ](docs/labs/README.md).
+
+Учебный Kubernetes-контур: [Terraform, K3s и GitHub Actions](infra/README.md).
+Отдельный [отчёт по кластеру](docs/cluster-report.md) содержит фактический статус
+проверок и список доказательств для сдачи. Он разворачивается отдельно от
+действующего Docker Compose, на двух KVM-машинах Control и Worker.
 
 ## Архитектура
 
@@ -12,7 +17,7 @@ PostgreSQL, Redis, MinIO (S3), Nginx.
 Браузер ──HTTPS──> Caddy ──> Nginx ──┬──> React SPA (статика)
                                      ├──> Ktor Backend ──> PostgreSQL (данные)
                                      │        └──> Redis (кэш, сессии, rate limit)
-                                     └──> MinIO (S3) <── файлы по presigned-ссылкам
+                                     └──> Garage (S3) <── файлы по presigned-ссылкам
 ```
 
 ## Домашние задания
@@ -43,8 +48,9 @@ PostgreSQL, Redis, MinIO (S3), Nginx.
 - **Авторизация**: JWT (access 30 мин) + refresh-токены с ротацией, хранятся в Redis.
 - **RBAC**: роли `ADMIN`, `CURATOR`, `STUDENT`, `PARENT`; проверка на уровне маршрутов.
 - **Пароли**: bcrypt (cost 10).
-- **Файлы**: лекции и решения хранятся в MinIO; backend проверяет права и выдаёт
-  временную presigned-ссылку, файл отдаёт Nginx + MinIO (backend не участвует в передаче).
+- **Файлы**: лекции и решения хранятся в S3-совместимом хранилище; backend проверяет
+  права и выдаёт временную presigned-ссылку, файл отдаёт Nginx + Garage
+  (backend не участвует в передаче).
 - **Rate limiting**: Redis — 10 запросов входа/мин по IP и нарастающие паузы
   после неверных паролей; API — 300 запросов/мин на вошедшего пользователя,
   общий предел 1200/мин по IP; без токена — 300/мин по IP. Файлы и видео
@@ -73,6 +79,11 @@ S3_PUBLIC_ENDPOINT=https://example.com/s3
 ```
 
 При первом старте автоматически создаются таблицы, S3-бакеты и учётная запись администратора.
+В production используется Garage с отдельными ключами приложения (чтение и запись)
+и подписания ссылок (только чтение). Настройка и проверка описаны в
+[инструкции по хранилищу](docs/storage.md). MinIO остаётся только в локальной
+среде разработки.
+Публичный маршрут `/s3/` разрешает только GET и HEAD.
 
 ### Локально (разработка)
 
@@ -122,6 +133,7 @@ cd frontend && npm install && npm run dev   # frontend на :5173 (прокси�
 | GET | `/api/parent/children/{id}/stats` | PARENT | Успеваемость ребёнка |
 | GET | `/api/parent/children/{id}/assignments` | PARENT | ДЗ ребёнка |
 | GET | `/health` | — | Проверка живости |
+| GET | `/version` | — | Версия backend и SHA сборки; `/version.json` — frontend |
 
 ## Структура проекта
 
@@ -135,7 +147,7 @@ src/main/kotlin/ru/infoschool/   # backend
 ├── routes/                 # маршруты по ролям
 ├── security/               # JWT, bcrypt, RBAC
 ├── services/               # бизнес-логика (автопроверка — HomeworkService)
-└── storage/                # MinIO, валидация файлов
+└── storage/                # S3, валидация файлов
 
 frontend/src/                    # frontend (React + Vite + TS)
 ├── api.ts                  # клиент API: JWT, авто-refresh токенов

@@ -10,6 +10,12 @@ COPY src src
 RUN ./gradlew buildFatJar --no-daemon
 
 FROM mirror.gcr.io/library/eclipse-temurin:17-jre-jammy
+ARG APP_VERSION=dev
+ARG APP_REVISION=local
+ENV APP_VERSION=$APP_VERSION APP_REVISION=$APP_REVISION
+LABEL org.opencontainers.image.version=$APP_VERSION \
+      org.opencontainers.image.revision=$APP_REVISION \
+      org.opencontainers.image.source="https://github.com/h1l3xx/info-school"
 WORKDIR /app
 COPY --from=build /workspace/build/libs/*-all.jar app.jar
 

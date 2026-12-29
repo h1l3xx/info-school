@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+data:
+  DATABASE_URL: jdbc:postgresql://postgres:5432/infoschool
+  DATABASE_USER: infoschool
+  DATABASE_POOL_SIZE: "10"
+  REDIS_URI: redis://redis:6379
+  S3_ENDPOINT: http://garage:3900
+  S3_REGION: garage
+  STUDENT_UPLOAD_TEMP_DIR: /tmp/student-uploads

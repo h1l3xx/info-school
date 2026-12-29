@@ -166,7 +166,8 @@ fun Application.module() {
 
     // ---------- Маршруты ----------
     routing {
-        // Only reachable on the internal Docker network: Nginx does not proxy /metrics.
+        versionRoute()
+        // Internal container network only: Nginx does not proxy /metrics.
         get("/metrics") {
             call.respondText(metricsRegistry.scrape())
         }

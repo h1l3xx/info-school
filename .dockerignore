@@ -11,3 +11,12 @@ frontend/dist
 assets
 *.iml
 .DS_Store
+.terraform
+**/.terraform
+infra/local
+**/*.tfstate*
+**/*.tfvars*
+**/*.tfplan
+artifacts
+RELEASE_RUNBOOK.local.md
+garage/garage.toml
