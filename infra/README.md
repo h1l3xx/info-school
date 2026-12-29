@@ -108,7 +108,7 @@ bash infra/scripts/bootstrap-app.sh
 
 Вместо `FULL_COMMIT_SHA` указать существующие теги первого успешного build.
 `bootstrap` в Kustomization — заполнитель, готовых образов с этим тегом нет.
-По решению владельца оба GHCR packages открыты и связаны с репозиторием,
+Оба контейнерных пакета GHCR открыты для скачивания и связаны с репозиторием,
 который имеет к ним Actions Admin access. Pull secret и постоянный PAT
 в Kubernetes не нужны. Если позже packages станут приватными, потребуется
 отдельный imagePullSecret с read-only токеном и ссылка в обоих Deployment.
