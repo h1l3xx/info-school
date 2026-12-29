@@ -18,6 +18,9 @@
 | [15-version-1.1.jpg](15-version-1.1.jpg) | Фактическая версия 1.1.0 и SHA ba183e4 после первого pipeline |
 | [16-release-after.jpg](16-release-after.jpg) | Новая функция после CI-релиза 1.2.0: версии и SHA обоих компонентов |
 | [17-course-after-ci.jpg](17-course-after-ci.jpg) | Сохранившийся учебный курс после обоих CI-релизов |
+| [18-actions-1.1.jpg](18-actions-1.1.jpg) | GitHub Actions: релиз 1.1.0, attempt 2, статус Success и все пять успешных jobs |
+| [19-actions-1.2.jpg](19-actions-1.2.jpg) | GitHub Actions: релиз 1.2.0 после push, статус Success и все пять успешных jobs |
+| [20-actions-deploy-1.2.jpg](20-actions-deploy-1.2.jpg) | Успешный deploy 1.2.0: rollout backend/frontend и проверка обеих ревизий |
 | [release-verification.json](release-verification.json) | Результаты GitHub API/logs, приложения, сверки digests и мониторинга |
 
 Успешные pipeline:
@@ -29,6 +32,8 @@
 начальная настройка kubeconfig службы runner и повторён deploy job. Для 1.2.0
 вся цепочка после изменения кода и push прошла автоматически с первой попытки.
 Статусы получены через GitHub CLI/API; исходные результаты сохранены в JSON.
+Скриншоты 18–20 сделаны с реальных страниц этих запусков в GitHub Actions
+30.12.2026 (MSK).
 
 Terraform plan, Ready-узлы, сохранность данных и остальные проверки описаны
 в [отчёте](../cluster-report.md). Локальные необработанные результаты находятся

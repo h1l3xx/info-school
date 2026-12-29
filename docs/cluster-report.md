@@ -147,6 +147,15 @@ Environment `cluster-lab` создан без обязательного руч�
 | 1.1.0 | [`ba183e4`](https://github.com/h1l3xx/info-school/commit/ba183e4b894d75683d322dc9af2ca16b5bbc2cb5) | [52623310622, attempt 2](https://github.com/h1l3xx/info-school/actions/runs/52623310622/attempts/2) | Все 5 jobs успешны, `/ready` и обе ревизии проверены |
 | 1.2.0 | [`42ee848`](https://github.com/h1l3xx/info-school/commit/42ee848e97b241725061241c4c87dddda75cc7f1) | [52625151263](https://github.com/h1l3xx/info-school/actions/runs/52625151263) | Все 5 jobs успешны с первой попытки, автоматическое обновление |
 
+Скриншоты интерфейса GitHub Actions показывают статус `Success`, SHA коммита
+и успешное завершение всех пяти jobs: backend, frontend, infrastructure,
+images и deploy. Для 1.1.0 открыта успешная вторая попытка, для 1.2.0 —
+первый запуск, автоматически начавшийся после push.
+
+![GitHub Actions: релиз 1.1.0, успешная попытка 2](cluster-evidence/18-actions-1.1.jpg)
+
+![GitHub Actions: релиз 1.2.0, успешный запуск после push](cluster-evidence/19-actions-1.2.jpg)
+
 Первый запуск остановился до `apply`: kubectl-обёртка K3s по умолчанию
 выбирала системный kubeconfig, недоступный пользователю `runner`. В службу
 runner добавлен `KUBECONFIG=/home/runner/.kube/config`, и повторён только
@@ -207,6 +216,14 @@ Digests из успешного deploy job и фактических Deployment:
 ```
 
 ![Новая функция после автоматической выкладки 1.2.0](cluster-evidence/16-release-after.jpg)
+
+В журнале успешного deploy видны завершённые rollout обоих Deployment
+и два ответа с версией 1.2.0 и одинаковой ревизией `42ee848`.
+Предупреждения о чтении `/etc/rancher/k3s/config.yaml` относятся к закрытому
+серверному конфигу K3s. Для запросов к API runner использует отдельный
+ограниченный kubeconfig; шаг завершился успешно без расширения прав.
+
+![GitHub Actions: успешный deploy и совпадающие ревизии компонентов](cluster-evidence/20-actions-deploy-1.2.jpg)
 
 Запись курса с `id=1`, названием и описанием совпадает с исходной записью
 до первого CI-релиза. PostgreSQL/PVC не пересоздавались при обновлении.
