@@ -2,15 +2,15 @@
 
 **Студент:** Маликов Александр Максимович. **Группа:** M4111. **ИСУ:** 368475.
 
-**Подготовка и проверка:** 28–29.12.2026 (MSK).
+**Подготовка и проверка:** 28–30.12.2026 (MSK).
 
 **Git:** [github.com/h1l3xx/info-school](https://github.com/h1l3xx/info-school).
 
 Стенд развёрнут: две отдельные KVM-машины с K3s, приложение, БД и мониторинг.
 Оба узла `Ready`. Deploy runner зарегистрирован и находится `online`.
-Владелец разрешил отправку изменений в GitHub. Первый запуск pipeline будет
-проверен после push; его результат и ссылка будут добавлены в отчёт. Ниже
-приведены реальные проверки стенда; ручной запуск скрипта не выдается за CI/CD.
+Исходники и инфраструктура отправлены в `main`. Оба pipeline успешно
+развернули версии 1.1.0 и 1.2.0. Обновление 1.2.0 после изменения кода и push
+прошло без ручного вмешательства в приложение или кластер.
 
 ## 1. Архитектура и работа приложения
 
@@ -54,7 +54,7 @@ Production-база для демонстрации не копировалас�
 
 ## 2. Git и инфраструктурный код
 
-В рабочей копии находятся исходники и вся конфигурация:
+В ветке `main` находятся исходники и вся конфигурация:
 
 - [Terraform и cloud-init](../infra/terraform/main.tf), lock-файл провайдера;
 - [Kubernetes manifests](../infra/k8s/base/kustomization.yaml): Deployment, StatefulSet, Service, PVC, ConfigMap, probes, requests/limits;
@@ -62,8 +62,8 @@ Production-база для демонстрации не копировалас�
 - [Helm values](../infra/monitoring/values.yaml), ServiceMonitor и dashboard Grafana;
 - [скрипты](../infra/scripts/) начальной настройки, рендеринга, выкладки и сбора результатов.
 
-Исходники и конфигурация подготовлены к отправке в `main`. Результат первого
-GitHub Actions будет добавлен после завершения запуска. Репозиторий приватный:
+Исходники и конфигурация опубликованы в `main`; теги `v1.1.0` и `v1.2.0`
+указывают на автоматически развёрнутые релизы. Репозиторий приватный:
 для сдачи преподавателю потребуется доступ. Контейнерные образы открыты
 с отдельного разрешения владельца. Секреты, tfvars/state, kubeconfig и локальные
 артефакты исключены из Git и Docker build context.
@@ -140,45 +140,88 @@ Deployment, проверка readiness и совпадения ревизий ba
 GitHub runner имеет статус **online**, label `infoschool-k8s`.
 Environment `cluster-lab` создан без обязательного ручного gate.
 
-### Фактически установленный snapshot
+### Два релиза через GitHub Actions
 
-Версия **1.1.0**, `revision=lab-working-tree` — незакоммиченная рабочая копия,
-а не вымышленный Git SHA. Оба пакета открыты и связаны с репозиторием;
-проверен rollout с анонимным скачиванием из GHCR.
+| Версия | Коммит | Pipeline | Результат |
+|---|---|---|---|
+| 1.1.0 | [`ba183e4`](https://github.com/h1l3xx/info-school/commit/ba183e4b894d75683d322dc9af2ca16b5bbc2cb5) | [52623310622, attempt 2](https://github.com/h1l3xx/info-school/actions/runs/52623310622/attempts/2) | Все 5 jobs успешны, `/ready` и обе ревизии проверены |
+| 1.2.0 | [`42ee848`](https://github.com/h1l3xx/info-school/commit/42ee848e97b241725061241c4c87dddda75cc7f1) | [52625151263](https://github.com/h1l3xx/info-school/actions/runs/52625151263) | Все 5 jobs успешны с первой попытки, автоматическое обновление |
 
-| Компонент | Пакет | Digest |
-|---|---|---|
-| Backend | [info-school/backend](https://github.com/users/h1l3xx/packages/container/package/info-school%2Fbackend) | `sha256:e59ec49b946fa04ad4969c01c2adfaf4437594e4ed437f5ce276b544592f720c` |
-| Frontend | [info-school/frontend](https://github.com/users/h1l3xx/packages/container/package/info-school%2Ffrontend) | `sha256:f1066be873d3bb924478818e2fd9837d0a9b03adce84e52774bddf2d82d6a4ee` |
+Первый запуск остановился до `apply`: kubectl-обёртка K3s по умолчанию
+выбирала системный kubeconfig, недоступный пользователю `runner`. В службу
+runner добавлен `KUBECONFIG=/home/runner/.kube/config`, и повторён только
+упавший deploy job. В итоговой конфигурации этот путь задан также в workflow
+и `setup-runner.sh`. Права не расширялись; прямое чтение Secrets и Nodes
+по-прежнему запрещено.
+Ручной `kubectl apply` для этих релизов не выполнялся.
 
-![Публичный контейнерный образ в GHCR](cluster-evidence/11-ghcr.png)
+Оба Dockerfile полностью собраны GitHub-hosted runner на Linux amd64.
+Pipeline сам публикует образы в GHCR и передаёт их digests в deploy job.
+Оба packages открыты; тег образа — полный SHA релизного коммита.
 
-Ответы `/version` и `/version.json` после rollout:
+### Релиз 1.1.0
+
+Digests из успешного deploy job и фактических Deployment:
+
+| Компонент | Digest |
+|---|---|
+| Backend | `sha256:2fee8425537e2ba53410f74b43dbcd7b4cb9dc556c2fbc8dbe8b63d33cfef1ef` |
+| Frontend | `sha256:c87297782d840b6f5d08d1ded01009c365cd7418e2abe402eb9767763a38ffb1` |
+
+Ответ обоих эндпоинтов после первого CI-релиза:
 
 ```json
-{"version":"1.1.0","revision":"lab-working-tree"}
+{"version":"1.1.0","revision":"ba183e4b894d75683d322dc9af2ca16b5bbc2cb5"}
 ```
 
-Backend JAR для snapshot собран `./gradlew buildFatJar` нативно на Mac и
-упакован в AMD64 runtime-слой Dockerfile. Полная многоэтапная backend-сборка
-дополнительно проверяется job на Linux; локальная сборка её builder-этапа под
-эмуляцией была остановлена. Frontend Dockerfile собран полностью.
+![Версия 1.1.0 после GitHub Actions](cluster-evidence/15-version-1.1.jpg)
 
-### Что ещё нужно подтвердить после push
+### Изменение кода для 1.2.0
 
-| Доказательство | Состояние |
+Добавлен компонент [ReleaseInfo](../frontend/src/components/ReleaseInfo.tsx)
+на странице обновлений администратора. Он показывает установленную версию и
+сборку интерфейса и сервера; при разных ревизиях выводит предупреждение.
+Добавлены четыре проверки: совпадающие сборки, разные сборки, отказ HTTP и
+некорректные данные. Версия в `VERSION` повышена с 1.1.0 до 1.2.0.
+
+Исходный интерфейс 1.1.0:
+
+![До добавления новой функции](cluster-evidence/14-release-before.jpg)
+
+### Релиз 1.2.0: результат автоматического обновления
+
+После второго push прошли tests → build → GHCR → deploy. Все пять jobs
+завершились `success` с первой попытки. `deploy.sh` дождался rollout backend
+и frontend и проверил `/ready`, `/version` и `/version.json`.
+В ходе этого обновления ручные изменения на сервере не выполнялись.
+
+| Компонент | Установленный digest |
 |---|---|
-| Новый код и workflow в удалённом Git | Подготовлено к push |
-| URL успешного первого GitHub pipeline, SHA и digests | Ожидает pipeline |
-| Фича, версия 1.2.0 и второй push | Выполнить для демонстрации бонуса |
-| URL второго успешного pipeline и новая `/version` | Ожидает второго pipeline |
+| Backend | `sha256:3d6def692c31e2a16fb81d24431df6fe6e1314a553cd0a32b1b7afccf3120b52` |
+| Frontend | `sha256:caa54306fc080291e64ba6083568d508655ffed32c444d12578b678a47e16de0` |
 
-В этом изменении добавлен `/version` для проверки релиза. Для демонстрации
-сначала сохранить результаты pipeline 1.1.0, затем добавить небольшую фичу,
-повысить `VERSION` до 1.2.0 и выполнить push. Новые образы и Deployment должен
-обновить сам pipeline. Ручная проверка `deploy.sh` не заменяет эти два запуска.
+Оба эндпоинта вернули:
+
+```json
+{"version":"1.2.0","revision":"42ee848e97b241725061241c4c87dddda75cc7f1"}
+```
+
+![Новая функция после автоматической выкладки 1.2.0](cluster-evidence/16-release-after.jpg)
+
+Запись курса с `id=1`, названием и описанием совпадает с исходной записью
+до первого CI-релиза. PostgreSQL/PVC не пересоздавались при обновлении.
+
+![Учебный курс после обоих CI-релизов](cluster-evidence/17-course-after-ci.jpg)
+
+[Машиночитаемые результаты](cluster-evidence/release-verification.json)
+содержат SHA, URL, attempt, статусы всех jobs, digests из deploy logs,
+ответы приложения и финальные проверки мониторинга. Digests второго релиза
+дополнительно сверены с фактическими Deployment.
+
 Два Deployment обновляются последовательно; изменение API требует обратной
-совместимости. Автоматический rollback схемы БД не реализован.
+совместимости. Автоматический rollback схемы БД не реализован. Изменения
+только документации исключены из push-trigger, чтобы финальное дополнение
+отчёта скриншотами не запускало ещё один rollout без изменений приложения.
 
 ## 5. Мониторинг и алерты
 
@@ -219,7 +262,7 @@ Prometheus и Alertmanager имеют `Ready=1`, `Reconciled=True`, `Available=T
 | Проверка | Результат |
 |---|---|
 | Backend tests | 74 теста, успех |
-| Frontend tests / production build | 19 тестов, сборка успешна; предупреждение о размере JS bundle |
+| Frontend tests / production build | 23 теста, сборка успешна; предупреждение о размере JS bundle |
 | Terraform validate / final plan | Успех / код 0, `No changes` |
 | Provider lock | Закреплены Linux amd64 и Darwin arm64 checksums |
 | Kustomize / Helm render | Успех |
@@ -233,8 +276,8 @@ Prometheus и Alertmanager имеют `Ready=1`, `Reconciled=True`, `Available=T
 | CPU / RAM / диск | Данные обеих VM получены |
 | Runner / environment | online / cluster-lab создан |
 | Действующий production | `/health` и `/ready` — 200, контейнеры не перезапущены |
-| GitHub pipeline после push | Ожидает первого запуска после push |
+| GitHub pipeline после push | Оба успешны: 1.1.0 attempt 2; 1.2.0 attempt 1 |
 
-[Снимки и недостающие доказательства](cluster-evidence/README.md).
+[Снимки и подтверждения](cluster-evidence/README.md).
 В общей папке на диске владелец самостоятельно создаст
 `Маликов Александр Максимович — M4111` и поместит ссылку на Git и этот отчёт.

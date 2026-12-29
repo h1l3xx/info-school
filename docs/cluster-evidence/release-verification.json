@@ -1,0 +1,134 @@
+{
+  "checked_at_utc": "2026-12-29T22:17:49.857488+00:00",
+  "source": "GitHub CLI authenticated API/logs; kubectl; live application HTTP API; Prometheus API",
+  "releases": [
+    {
+      "version": "1.1.0",
+      "sha": "ba183e4b894d75683d322dc9af2ca16b5bbc2cb5",
+      "url": "https://github.com/h1l3xx/info-school/actions/runs/52623310622",
+      "attempt": 2,
+      "conclusion": "success",
+      "jobs": [
+        {
+          "name": "deploy",
+          "conclusion": "success"
+        },
+        {
+          "name": "infrastructure",
+          "conclusion": "success"
+        },
+        {
+          "name": "images",
+          "conclusion": "success"
+        },
+        {
+          "name": "frontend",
+          "conclusion": "success"
+        },
+        {
+          "name": "backend",
+          "conclusion": "success"
+        }
+      ],
+      "images": {
+        "backend": "ghcr.io/h1l3xx/info-school/backend@sha256:2fee8425537e2ba53410f74b43dbcd7b4cb9dc556c2fbc8dbe8b63d33cfef1ef",
+        "frontend": "ghcr.io/h1l3xx/info-school/frontend@sha256:c87297782d840b6f5d08d1ded01009c365cd7418e2abe402eb9767763a38ffb1"
+      },
+      "verification": {
+        "course": {
+          "id": 1,
+          "title": "DevOps: проверка обновления",
+          "description": "Учебная запись для проверки сохранности PostgreSQL между rollout."
+        },
+        "ready": {
+          "status": "ready"
+        },
+        "backend": {
+          "version": "1.1.0",
+          "revision": "ba183e4b894d75683d322dc9af2ca16b5bbc2cb5"
+        },
+        "frontend": {
+          "version": "1.1.0",
+          "revision": "ba183e4b894d75683d322dc9af2ca16b5bbc2cb5"
+        }
+      }
+    },
+    {
+      "version": "1.2.0",
+      "sha": "42ee848e97b241725061241c4c87dddda75cc7f1",
+      "url": "https://github.com/h1l3xx/info-school/actions/runs/52625151263",
+      "attempt": 1,
+      "conclusion": "success",
+      "jobs": [
+        {
+          "name": "frontend",
+          "conclusion": "success"
+        },
+        {
+          "name": "backend",
+          "conclusion": "success"
+        },
+        {
+          "name": "infrastructure",
+          "conclusion": "success"
+        },
+        {
+          "name": "images",
+          "conclusion": "success"
+        },
+        {
+          "name": "deploy",
+          "conclusion": "success"
+        }
+      ],
+      "images": {
+        "backend": "ghcr.io/h1l3xx/info-school/backend@sha256:3d6def692c31e2a16fb81d24431df6fe6e1314a553cd0a32b1b7afccf3120b52",
+        "frontend": "ghcr.io/h1l3xx/info-school/frontend@sha256:caa54306fc080291e64ba6083568d508655ffed32c444d12578b678a47e16de0"
+      },
+      "verification": {
+        "course": {
+          "id": 1,
+          "title": "DevOps: проверка обновления",
+          "description": "Учебная запись для проверки сохранности PostgreSQL между rollout."
+        },
+        "ready": {
+          "status": "ready"
+        },
+        "backend": {
+          "version": "1.2.0",
+          "revision": "42ee848e97b241725061241c4c87dddda75cc7f1"
+        },
+        "frontend": {
+          "version": "1.2.0",
+          "revision": "42ee848e97b241725061241c4c87dddda75cc7f1"
+        }
+      }
+    }
+  ],
+  "monitoring": {
+    "targets": 18,
+    "up": 18,
+    "alerts": [
+      {
+        "name": "LabNodeCPUHigh",
+        "state": "inactive"
+      },
+      {
+        "name": "LabNodeMemoryHigh",
+        "state": "inactive"
+      },
+      {
+        "name": "LabNodeDiskLow",
+        "state": "inactive"
+      },
+      {
+        "name": "LabNodeNotReady",
+        "state": "inactive"
+      },
+      {
+        "name": "LabBackendUnavailable",
+        "state": "inactive"
+      }
+    ]
+  }
+}
