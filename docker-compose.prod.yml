@@ -12,10 +12,13 @@ services:
       DATABASE_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
       DATABASE_POOL_SIZE: "20"
       REDIS_URI: redis://redis:6379
-      S3_ENDPOINT: http://minio:9000
+      S3_ENDPOINT: http://garage:3900
+      S3_REGION: garage
       S3_PUBLIC_ENDPOINT: https://${DOMAIN:?DOMAIN is required}/s3
-      S3_ACCESS_KEY: ${MINIO_USER:?MINIO_USER is required}
-      S3_SECRET_KEY: ${MINIO_PASSWORD:?MINIO_PASSWORD is required}
+      S3_ACCESS_KEY: ${GARAGE_WRITE_KEY:?GARAGE_WRITE_KEY is required}
+      S3_SECRET_KEY: ${GARAGE_WRITE_SECRET:?GARAGE_WRITE_SECRET is required}
+      S3_READ_ACCESS_KEY: ${GARAGE_READ_KEY:?GARAGE_READ_KEY is required}
+      S3_READ_SECRET_KEY: ${GARAGE_READ_SECRET:?GARAGE_READ_SECRET is required}
       STUDENT_UPLOAD_TEMP_DIR: /tmp/student-uploads
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
       ADMIN_EMAIL: ${ADMIN_EMAIL:?ADMIN_EMAIL is required}
@@ -25,8 +28,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
-      minio:
-        condition: service_started
+      garage:
+        condition: service_healthy
     deploy:
       resources:
         limits:
@@ -35,7 +38,7 @@ services:
       - /tmp/student-uploads:rw,noexec,nosuid,nodev,size=128m,uid=10001,gid=10001,mode=0700
 
   postgres:
-    image: mirror.gcr.io/library/postgres:17-alpine
+    image: mirror.gcr.io/library/postgres:17.12-alpine
     restart: unless-stopped
     environment:
       POSTGRES_DB: infoschool
@@ -62,7 +65,7 @@ services:
           memory: 2048M
 
   redis:
-    image: mirror.gcr.io/library/redis:7-alpine
+    image: mirror.gcr.io/library/redis:7.4.12-alpine
     restart: unless-stopped
     command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
     volumes:
@@ -72,19 +75,28 @@ services:
         limits:
           memory: 384M
 
-  minio:
-    image: mirror.gcr.io/minio/minio:latest
+  garage:
+    image: dxflrs/garage:v2.5.0@sha256:677e5b758e4425a325b811c425c026bf35a4bf42f7ddbaa773de3f4fd779a5a5
     restart: unless-stopped
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: ${MINIO_USER:?MINIO_USER is required}
-      MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD:?MINIO_PASSWORD is required}
+    command: /garage server --single-node
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     volumes:
-      - miniodata:/data
+      - ./garage/garage.toml:/etc/garage.toml:ro
+      - garagemeta:/var/lib/garage/meta
+      - garagedata:/var/lib/garage/data
+    healthcheck:
+      test: ["CMD", "/garage", "status"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     deploy:
       resources:
         limits:
-          memory: 512M
+          memory: 768M
 
   nginx:
     build:
@@ -93,10 +105,10 @@ services:
     restart: unless-stopped
     depends_on:
       - backend
-      - minio
+      - garage
 
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2.11.9-alpine
     restart: unless-stopped
     environment:
       DOMAIN: ${DOMAIN:?DOMAIN is required}
@@ -104,6 +116,10 @@ services:
       - "80:80"
       - "443:443"
       - "443:443/udp"
+      - "8443:8443"
+    networks:
+      - default
+      - gitlab_net
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -129,7 +145,7 @@ services:
           memory: 1G
 
   grafana:
-    image: grafana/grafana:13.2.2
+    image: grafana/grafana:13.2.6
     restart: unless-stopped
     environment:
       GF_SERVER_ROOT_URL: https://${DOMAIN:?DOMAIN is required}/grafana/
@@ -199,8 +215,14 @@ services:
 volumes:
   pgdata:
   redisdata:
-  miniodata:
+  garagemeta:
+  garagedata:
   caddy_data:
   caddy_config:
   prometheus_data:
   grafana_data:
+
+networks:
+  gitlab_net:
+    external: true
+    name: gitlab_net

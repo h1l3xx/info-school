@@ -15,6 +15,7 @@ import java.time.ZoneOffset
  * Immutable answer/question references preserve percentages across homework edits. */
 internal data class StatisticsAssignment(
     val id: Long,
+    val studentId: Long,
     val homeworkId: Long,
     val title: String,
     val topicId: Long?,
@@ -50,7 +51,7 @@ internal fun pointsRate(answers: List<Pair<Int, Int>>): Double? {
 
 internal class StatisticsSnapshot(
     val assignments: List<StatisticsAssignment>,
-    attempts: List<StatisticsAttempt>,
+    val attempts: List<StatisticsAttempt>,
     val now: LocalDateTime,
 ) {
     private val byAssignment = attempts.groupBy { it.assignmentId }
@@ -72,11 +73,11 @@ internal class StatisticsSnapshot(
         first[assignment.id]?.let { !it.submittedAt.isAfter(assignment.deadline) } == true
     }, due.size)
 
-    fun history(): List<HomeworkResultDto> = assignments
-        .filter { first[it.id]?.percentage != null }
+    fun history(selected: Map<Long, StatisticsAttempt> = first): List<HomeworkResultDto> = assignments
+        .filter { selected[it.id]?.percentage != null }
         .groupBy { it.homeworkId }
         .map { (homeworkId, rows) ->
-            val submissions = rows.map { first.getValue(it.id) }
+            val submissions = rows.map { selected.getValue(it.id) }
             HomeworkResultDto(
                 id = homeworkId,
                 homeworkTitle = rows.first().title,
@@ -121,6 +122,7 @@ internal fun loadStatisticsSnapshot(
     val assignments = query.map { row ->
         StatisticsAssignment(
             id = row[HomeworkAssignments.id].value,
+            studentId = row[HomeworkAssignments.studentId].value,
             homeworkId = row[Homeworks.id].value,
             title = row[Homeworks.title],
             topicId = row[Homeworks.topicId]?.value,

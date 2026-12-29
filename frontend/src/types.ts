@@ -275,6 +275,17 @@ export interface SystemStats {
   averageGrade: number | null;
 }
 
+export interface PeriodStatistics {
+  from: string;
+  to: string;
+  totalSubmissions: number;
+  firstSubmissions: number;
+  assessedFirstSubmissions: number;
+  averageTrialScore: number | null;
+  activeStudents: number;
+  trialHistory: HomeworkResult[];
+}
+
 export const STATUS_LABELS: Record<string, string> = {
   NOT_SUBMITTED: "Не сдано",
   SUBMITTED: "Сдано",

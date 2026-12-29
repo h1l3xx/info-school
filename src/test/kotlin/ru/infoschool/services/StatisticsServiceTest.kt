@@ -27,6 +27,7 @@ import ru.infoschool.routes.statisticsRoutes
 import ru.infoschool.routes.topicRoutes
 import ru.infoschool.security.JwtService
 import ru.infoschool.storage.HomeworkStorage
+import java.time.LocalDate
 import java.time.LocalDateTime
 import kotlin.test.*
 
@@ -246,6 +247,33 @@ class StatisticsServiceTest {
     }
 
     @Test
+    fun period_uses_moscow_calendar_days_and_keeps_first_attempt_global() = runBlocking {
+        val first = addSubmission(addAssignment(addHomework(listOf(QuestionType.TEXT_AUTO to 1))),
+            SubmissionStatus.GRADED, 1, setOf(0))
+        val last = addSubmission(addAssignment(addHomework(listOf(QuestionType.TEXT_AUTO to 1))),
+            SubmissionStatus.GRADED, 0)
+        val outside = addSubmission(addAssignment(addHomework(listOf(QuestionType.TEXT_AUTO to 1))),
+            SubmissionStatus.GRADED, 1, setOf(0))
+        val olderAssignment = addAssignment(addHomework(listOf(QuestionType.TEXT_AUTO to 1)))
+        val older = addSubmission(olderAssignment, SubmissionStatus.GRADED, 1, setOf(0))
+        val correction = addSubmission(olderAssignment, SubmissionStatus.CORRECTED, null, correction = true)
+        transaction {
+            Submissions.update({ Submissions.id eq first }) { it[Submissions.submittedAt] = LocalDateTime.of(2026, 10, 14, 21, 0) }
+            Submissions.update({ Submissions.id eq last }) { it[Submissions.submittedAt] = LocalDateTime.of(2026, 11, 15, 20, 59) }
+            Submissions.update({ Submissions.id eq outside }) { it[Submissions.submittedAt] = LocalDateTime.of(2026, 11, 15, 21, 0) }
+            Submissions.update({ Submissions.id eq older }) { it[Submissions.submittedAt] = LocalDateTime.of(2026, 10, 14, 20, 59) }
+            Submissions.update({ Submissions.id eq correction }) { it[Submissions.submittedAt] = LocalDateTime.of(2026, 10, 15, 9, 0) }
+        }
+        val period = detailed.getPeriodStatistics(LocalDate.of(2026, 10, 15), LocalDate.of(2026, 11, 15))
+        assertEquals(3, period.totalSubmissions)
+        assertEquals(2, period.firstSubmissions)
+        assertEquals(2, period.assessedFirstSubmissions)
+        assertEquals(1, period.activeStudents)
+        assertEquals(50.0, period.averageTrialScore)
+        assertEquals(2, period.trialHistory.size)
+    }
+
+    @Test
     fun empty_statistics_and_unattempted_topics_have_null_scores() = runBlocking {
         val a = addTopic("Unattempted")
         addAssignment(addHomework(listOf(QuestionType.TEXT_AUTO to 1), a))
@@ -363,10 +391,12 @@ class StatisticsServiceTest {
             } } }
         }
         assertEquals(HttpStatusCode.Unauthorized, client.get("/api/statistics/aggregated").status)
+        assertEquals(HttpStatusCode.Unauthorized, client.get("/api/statistics/period?from=2026-10-15&to=2026-11-15").status)
         for ((id, role) in listOf(stranger to Role.STUDENT, parent to Role.PARENT, strangerCurator to Role.CURATOR)) {
             val token = jwtService.issueAccessToken(id, role)
             assertEquals(HttpStatusCode.Forbidden, client.get("/api/statistics/student/" + student) { bearerAuth(token) }.status)
             assertEquals(HttpStatusCode.Forbidden, client.get("/api/statistics/aggregated") { bearerAuth(token) }.status)
+            assertEquals(HttpStatusCode.Forbidden, client.get("/api/statistics/period?from=2026-10-15&to=2026-11-15") { bearerAuth(token) }.status)
             assertEquals(if (role == Role.STUDENT) HttpStatusCode.OK else HttpStatusCode.Forbidden,
                 client.get("/api/statistics/my") { bearerAuth(token) }.status)
             assertEquals(HttpStatusCode.Forbidden, client.post("/api/admin/topics") {
@@ -385,6 +415,10 @@ class StatisticsServiceTest {
         assertEquals(HttpStatusCode.OK, client.get("/api/statistics/student/" + student) { bearerAuth(jwtService.issueAccessToken(student, Role.STUDENT)) }.status)
         val adminToken = jwtService.issueAccessToken(admin, Role.ADMIN)
         assertEquals(HttpStatusCode.OK, client.get("/api/statistics/aggregated") { bearerAuth(adminToken) }.status)
+        assertEquals(HttpStatusCode.OK, client.get("/api/statistics/period?from=2026-10-15&to=2026-11-15") { bearerAuth(adminToken) }.status)
+        for (dates in listOf("from=invalid&to=2026-11-15", "from=2026-11-16&to=2026-11-15", "from=2026-10-15")) {
+            assertEquals(HttpStatusCode.BadRequest, client.get("/api/statistics/period?$dates") { bearerAuth(adminToken) }.status)
+        }
         assertEquals(HttpStatusCode.NotFound, client.get("/api/statistics/student/999999") { bearerAuth(adminToken) }.status)
         assertEquals(HttpStatusCode.NotFound, client.get("/api/statistics/student/" + admin) { bearerAuth(adminToken) }.status)
         for (topic in listOf("abc", "-1", "0", "")) {

@@ -15,3 +15,18 @@
         format console
     }
 }
+
+# GitLab on a separate HTTPS port; the existing site remains on 443.
+{$DOMAIN}:8443 {
+    encode zstd gzip
+    reverse_proxy gitlab:80 {
+        header_up X-Forwarded-Proto https
+        header_up X-Forwarded-Ssl on
+        header_up X-Forwarded-Port 8443
+        header_up X-Forwarded-Host {hostport}
+    }
+    log {
+        output stdout
+        format console
+    }
+}

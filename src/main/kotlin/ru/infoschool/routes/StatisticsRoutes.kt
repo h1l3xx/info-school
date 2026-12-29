@@ -10,6 +10,7 @@ import ru.infoschool.security.requireRole
 import ru.infoschool.security.userPrincipal
 import ru.infoschool.services.StatisticsService
 import ru.infoschool.services.UserService
+import java.time.LocalDate
 
 private fun ApplicationCall.invalidTopicFilter(): Boolean {
     val raw = request.queryParameters["topicId"] ?: return false
@@ -49,6 +50,22 @@ fun Route.statisticsRoutes(statisticsService: StatisticsService, userService: Us
                 if (call.invalidTopicFilter()) return@get call.respond(
                     HttpStatusCode.BadRequest, ErrorResponse("Некорректный topicId"))
                 call.respond(statisticsService.getAggregatedStatistics(call.request.queryParameters["topicId"]?.toLong()))
+            }
+            get("/period") {
+                val query = call.request.queryParameters
+                val from = query["from"]?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                val to = query["to"]?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                if (from == null || to == null || from.isAfter(to)) return@get call.respond(
+                    HttpStatusCode.BadRequest, ErrorResponse("Укажите корректный период: from не позже to"))
+                if (call.invalidTopicFilter()) return@get call.respond(
+                    HttpStatusCode.BadRequest, ErrorResponse("Некорректный topicId"))
+                val studentRaw = query["studentId"]
+                val studentId = studentRaw?.toLongOrNull()?.takeIf { it > 0 }
+                if (studentRaw != null && studentId == null) return@get call.respond(
+                    HttpStatusCode.BadRequest, ErrorResponse("Некорректный studentId"))
+                if (studentId != null && userService.findById(studentId)?.role != Role.STUDENT.name)
+                    return@get call.respond(HttpStatusCode.NotFound, ErrorResponse("Ученик не найден"))
+                call.respond(statisticsService.getPeriodStatistics(from, to, studentId, query["topicId"]?.toLong()))
             }
         }
     }

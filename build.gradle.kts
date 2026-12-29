@@ -19,6 +19,8 @@ val ktorVersion = "3.1.2"
 val exposedVersion = "0.61.0"
 
 dependencies {
+    // Keep Netty's modules aligned while Ktor 3.1.x still requests vulnerable 4.1.118.
+    implementation(enforcedPlatform("io.netty:netty-bom:4.1.140.Final"))
     // Ktor server
     implementation("io.ktor:ktor-server-core:$ktorVersion")
     implementation("io.ktor:ktor-server-netty:$ktorVersion")

@@ -25,10 +25,17 @@ class StorageService(private val config: S3Config) : HomeworkStorage {
 
     private val client: MinioClient = MinioClient.builder()
         .endpoint(config.endpoint)
+        .region(config.region)
         .credentials(config.accessKey, config.secretKey)
+        .build()
+    private val downloadClient: MinioClient = MinioClient.builder()
+        .endpoint(config.endpoint)
+        .region(config.region)
+        .credentials(config.readAccessKey, config.readSecretKey)
         .build()
     // Separate bounded client: readiness must not shorten timeouts of large uploads.
     private val readinessClient = MinioClient.builder().endpoint(config.endpoint)
+        .region(config.region)
         .credentials(config.accessKey, config.secretKey).build().apply { setTimeout(1_000, 1_000, 1_000) }
 
     suspend fun isReady(): Boolean = withContext(Dispatchers.IO) {
@@ -72,14 +79,14 @@ class StorageService(private val config: S3Config) : HomeworkStorage {
 
     /**
      * Backend не проксирует файлы: выдаётся временная presigned-ссылка,
-     * а данные отдаются напрямую Nginx + MinIO.
+     * а данные отдаются напрямую Nginx + S3-хранилище.
      *
      * Подпись формируется для внутреннего endpoint (Host: minio:9000), затем префикс
      * заменяется на публичный (например, https://example.com/s3). Nginx при
      * проксировании возвращает заголовок Host обратно — подпись остаётся валидной.
      */
     override suspend fun presignedGetUrl(bucket: String, key: String): String = withContext(Dispatchers.IO) {
-        val url = client.getPresignedObjectUrl(
+        val url = downloadClient.getPresignedObjectUrl(
             GetPresignedObjectUrlArgs.builder()
                 .method(Method.GET)
                 .bucket(bucket)

@@ -20,9 +20,12 @@ data class DatabaseConfig(
 
 data class S3Config(
     val endpoint: String,
+    val region: String,
     val publicEndpoint: String,
     val accessKey: String,
     val secretKey: String,
+    val readAccessKey: String,
+    val readSecretKey: String,
     val bucketLectures: String,
     val bucketSubmissions: String,
     val bucketHomeworks: String,
@@ -82,9 +85,12 @@ data class AppConfig(
                 redisUri = app.property("redis.uri").getString(),
                 s3 = S3Config(
                     endpoint = s3.property("endpoint").getString(),
+                    region = s3.property("region").getString(),
                     publicEndpoint = s3.property("publicEndpoint").getString(),
                     accessKey = s3.property("accessKey").getString(),
                     secretKey = s3.property("secretKey").getString(),
+                    readAccessKey = s3.property("readAccessKey").getString(),
+                    readSecretKey = s3.property("readSecretKey").getString(),
                     bucketLectures = s3.property("bucketLectures").getString(),
                     bucketSubmissions = s3.property("bucketSubmissions").getString(),
                     bucketHomeworks = s3.property("bucketHomeworks").getString(),

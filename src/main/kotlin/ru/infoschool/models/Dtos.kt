@@ -530,6 +530,18 @@ data class HomeworkResultDto(
 )
 
 @Serializable
+data class PeriodStatisticsDto(
+    val from: String,
+    val to: String,
+    val totalSubmissions: Int,
+    val firstSubmissions: Int,
+    val assessedFirstSubmissions: Int,
+    val averageTrialScore: Double?,
+    val activeStudents: Int,
+    val trialHistory: List<HomeworkResultDto>,
+)
+
+@Serializable
 data class StudentStatisticsDto(
     val averageTrialScore: Double?,
     val completionRate: Double,

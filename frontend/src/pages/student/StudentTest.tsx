@@ -7,6 +7,7 @@ import { Empty, ErrorAlert, StatusBadge, formatDate } from "../../components/ui"
 import QuestionAttachment from "../../components/QuestionAttachment";
 import AttachmentGallery from "../../components/AttachmentGallery";
 import StudentControlPanel from "../../components/StudentControlPanel";
+import ConfirmSubmitDialog from "../../components/ConfirmSubmitDialog";
 import { MAX_SOLUTION_IMAGES_PER_QUESTION, SOLUTION_FILE_ACCEPT, StoredDraft, attachmentsForQuestion, formatRemaining, localDraftKey, readLocalDraft, secondsUntil, shouldRestoreLocalDraft, validateSolutionAttachment } from "../../utils/studentAttempt";
 
 function displayAnswer(type: string, answer: string): string {
@@ -63,7 +64,9 @@ export default function StudentTest() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [confirmSubmission, setConfirmSubmission] = useState(false);
   const autoSubmitStarted = useRef(false);
+  const submitting = useRef(false);
   const saveVersion = useRef(0);
   const deadlineMillis = useRef<number | null>(null);
 
@@ -216,7 +219,9 @@ export default function StudentTest() {
   }
 
   const sendSubmission = useCallback(async () => {
-    if (!homework || busy) return;
+    if (!homework || submitting.current) return;
+    submitting.current = true;
+    setConfirmSubmission(false);
     setError(null);
     setBusy(true);
     try {
@@ -255,9 +260,10 @@ export default function StudentTest() {
       }
       setError(e instanceof Error ? e.message : "Ошибка отправки");
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
-  }, [homework, busy, id, comment, answerPayload, load, attempt]);
+  }, [homework, id, comment, answerPayload, load, attempt]);
 
   useEffect(() => {
     if (remainingSeconds !== 0 || !attempt || autoSubmitStarted.current) return;
@@ -267,7 +273,7 @@ export default function StudentTest() {
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    void sendSubmission();
+    if (!busy && !uploading) setConfirmSubmission(true);
   }
 
   async function uploadAttachments(questionId: number, files: FileList | null) {
@@ -450,7 +456,11 @@ export default function StudentTest() {
                 </div>
                 {remainingSeconds != null && <div className="timer-value">{formatRemaining(remainingSeconds)}</div>}
               </div>
-              <form onSubmit={submit}>
+              <form onSubmit={submit} onKeyDown={(event) => {
+                if (event.key === "Enter" && event.target instanceof HTMLInputElement && event.target.type === "text") {
+                  event.preventDefault();
+                }
+              }}>
                 {homework.questions.length === 0 ? <div className="card"><Empty text="В задании нет вопросов" /></div> : homework.questions.map((question, index) => (
                   <div className="question" key={question.id}>
                     <div className="q-head"><span className="q-text">{index + 1}. {question.text}</span><span className="muted">{question.points} б.</span></div>
@@ -507,6 +517,15 @@ export default function StudentTest() {
           )}
         </>
       )}
+      <ConfirmSubmitDialog
+        open={confirmSubmission && attempt != null}
+        busy={busy}
+        title="Вы действительно хотите сдать работу?"
+        description="Проверьте ответы и прикреплённые файлы. После подтверждения эта попытка завершится."
+        confirmLabel={attempt?.isCorrection ? "Отправить исправления" : "Сдать работу"}
+        onCancel={() => setConfirmSubmission(false)}
+        onConfirm={() => { void sendSubmission(); }}
+      />
     </>
   );
 }
