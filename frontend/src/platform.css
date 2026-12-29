@@ -643,3 +643,7 @@ a { color: var(--primary-strong); text-decoration-thickness: 1px; text-underline
     transition-duration: 0.01ms !important;
   }
 }
+.release-version { margin-bottom: 20px; }
+.release-version-details { display: flex; flex-wrap: wrap; gap: 16px 40px; }
+.release-version-details dt { color: var(--text-muted); font-size: 13px; }
+.release-version-details dd { margin: 4px 0 0; overflow-wrap: anywhere; }

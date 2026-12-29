@@ -1,6 +1,15 @@
 import PageIntro from "../../components/PageIntro";
+import ReleaseInfo from "../../components/ReleaseInfo";
 
 const sections = [
+  {
+    id: "release-version",
+    title: "Обновление — 30 декабря",
+    items: [
+      "На странице обновлений отображаются установленные версии интерфейса и сервера. При обращении в поддержку можно сообщить номер версии и сборки.",
+      "Если компоненты относятся к разным сборкам, страница показывает предупреждение.",
+    ],
+  },
   {
     id: "december-update",
     title: "Обновление — 13 декабря",
@@ -75,10 +84,11 @@ const sections = [
 export default function AdminReleaseNotes() {
   return <>
     <PageIntro eyebrow="Администрирование / обновления" title="Патчноут" description="Что изменилось в последнем выпуске платформы." />
+    <ReleaseInfo />
     <article className="card release-notes">
       <header className="release-notes-header">
-        <div className="release-notes-meta"><span className="badge green">Опубликовано</span><time dateTime="2026-12-13">13 декабря 2026</time></div>
-        <h2>Удобство сдачи ДЗ и статистика</h2>
+        <div className="release-notes-meta"><span className="badge green">Опубликовано</span><time dateTime="2026-12-30">30 декабря 2026</time></div>
+        <h2>Версия платформы и история изменений</h2>
         <p>Изменения для учеников и администраторов, а также история предыдущих обновлений.</p>
       </header>
       <nav className="release-notes-nav" aria-label="Разделы патчноута">
